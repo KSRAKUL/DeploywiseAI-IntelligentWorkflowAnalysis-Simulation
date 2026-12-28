@@ -3,13 +3,9 @@ import { api } from "../lib/api";
 import { WorkflowSummary } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import {
-  ShieldAlert,
-  CheckCircle,
   FileText,
-  Activity,
   Plus,
   ArrowRight,
-  Upload,
   GitBranch,
   Sparkles,
   TrendingUp,
@@ -43,6 +39,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
       if (wfRes.status === "fulfilled") setWorkflows(wfRes.value.items);
       if (assessRes.status === "fulfilled") setAssessments(assessRes.value);
       if (healthRes.status === "fulfilled") setHealth(healthRes.value);
+      const failed = [wfRes, assessRes, healthRes].some((r) => r.status === "rejected");
+      setError(failed ? "The backend could not be reached. Start it on port 8000 and reload this page." : null);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -57,11 +55,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
 
   return (
     <div>
+      {error && <div className="card" style={{ marginBottom: 20, color: "var(--critical)", fontSize: 13 }}>{error}</div>}
       <div className="page-header">
         <div>
-          <h1 className="page-title">Executive Operations Overview</h1>
+          <h1 className="page-title">Overview</h1>
           <p className="page-description">
-            Real project workflow assurance — submit any GitHub repository for automated discovery, security scanning, and risk assessment.
+            Assess a repository or pipeline, review its release risks, and test fixes before deploying.
           </p>
         </div>
         <div style={{ display: "flex", gap: 10 }}>
@@ -86,7 +85,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
           <div className="stat-value" style={{ color: blockedCount > 0 ? "var(--critical)" : "var(--low)" }}>
             {blockedCount}
           </div>
-          <div className="stat-hint">{blockedCount > 0 ? "⛔ Review required" : "No active blockers"}</div>
+          <div className="stat-hint">{blockedCount > 0 ? "Review required" : "No active blockers"}</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Passed Assessments</div>
@@ -96,7 +95,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
         <div className="stat-card">
           <div className="stat-label">AI Provider</div>
           <div className="stat-value" style={{ fontSize: 14, fontWeight: 600 }}>
-            {llmStatus === "available" ? "✓ Online" : llmStatus === "unavailable" ? "⚠ Offline" : "—"}
+            {llmStatus === "available" ? "Online" : llmStatus === "unavailable" ? "Offline" : "—"}
           </div>
           <div className="stat-hint">{llmName}</div>
         </div>
@@ -107,11 +106,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>
-              🚀 Assess Any GitHub Repository
+              Assess Any GitHub Repository
             </div>
             <div style={{ fontSize: 13, color: "var(--text-secondary)", maxWidth: 560 }}>
-              Submit any public GitHub URL for full-spectrum discovery: technology stack detection,
-              CI/CD workflow analysis, security scanning, and deterministic risk scoring.
+              Submit a public GitHub URL to detect its stack, analyze its CI/CD workflow, scan for
+              secrets and unsafe configuration, and calculate a risk score.
             </div>
           </div>
           <button
@@ -158,15 +157,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onLoadSa
                       </span>
                     </td>
                     <td>
-                      <span style={{
-                        fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 4,
-                        background: a.verdict === "BLOCKED" ? "var(--critical-bg)" :
-                          a.verdict === "PASS" ? "rgba(22,163,74,0.1)" : "rgba(202,138,4,0.1)",
-                        color: a.verdict === "BLOCKED" ? "var(--critical)" :
-                          a.verdict === "PASS" ? "var(--low)" : "var(--medium)",
-                      }}>
-                        {a.verdict}
-                      </span>
+                      <StatusBadge type="verdict" value={a.verdict} />
                     </td>
                     <td>
                       {(a.blocking_count || 0) > 0 ? (

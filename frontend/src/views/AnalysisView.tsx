@@ -4,19 +4,13 @@ import { AnalysisResult, Finding, WorkflowDetail } from "../types";
 import { RiskScoreGauge } from "../components/RiskScoreGauge";
 import { StatusBadge } from "../components/StatusBadge";
 import { FindingDrawer } from "../components/FindingDrawer";
-import { GraphCanvas } from "../components/GraphCanvas";
 import {
-  Play,
   RotateCw,
   Sparkles,
   FileDown,
-  CheckCircle,
   AlertTriangle,
   ShieldAlert,
   Lightbulb,
-  Check,
-  X,
-  Filter,
 } from "lucide-react";
 
 interface AnalysisViewProps {
@@ -38,6 +32,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
 
   // Decision state
   const [decisionChoice, setDecisionChoice] = useState<"approved" | "rejected" | "needs_changes">("approved");
+  const [reviewer, setReviewer] = useState("");
   const [decisionNotes, setDecisionNotes] = useState("");
   const [decisionStatus, setDecisionStatus] = useState<string | null>(null);
 
@@ -86,14 +81,15 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
   const handleRecordDecision = async () => {
     if (!workflowId || !analysis) return;
     try {
+      setError(null);
       await api.recordDecision(
         workflowId,
         analysis.analysis_id,
         decisionChoice,
-        decisionNotes || "Recorded via Governance Review Console",
-        "release-manager@company.com"
+        decisionNotes.trim(),
+        reviewer.trim()
       );
-      setDecisionStatus("Decision logged into append-only audit trail!");
+      setDecisionStatus("Decision recorded in the audit trail.");
       setTimeout(() => setDecisionStatus(null), 4000);
     } catch (err: any) {
       setError(err.message);
@@ -123,6 +119,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
   });
 
   const ruleFindingsCount = (analysis?.findings || []).filter((f) => f.source === "rule").length;
+  const scannerFindingsCount = (analysis?.findings || []).filter((f) => f.source === "scanner").length;
   const agentFindingsCount = (analysis?.findings || []).filter((f) => f.source === "agent").length;
 
   return (
@@ -134,7 +131,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
             {workflow?.environment && <span className="badge">{workflow.environment}</span>}
           </div>
           <p className="page-description">
-            Transparent policy evaluation, deterministic risk scoring, and specialist advisory reviews.
+            Risk score, findings and advisory observations for this workflow.
           </p>
         </div>
         <div style={{ display: "flex", gap: 10 }}>
@@ -208,7 +205,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                       <td style={{ fontWeight: 600 }}>{cs.weighted_score.toFixed(2)} pts</td>
                       <td>
                         {cs.finding_count > 0 ? (
-                          <span style={{ color: "var(--critical)", fontWeight: 600 }}>{cs.finding_count} failures</span>
+                          <span style={{ color: "var(--critical)", fontWeight: 600 }}>{cs.finding_count}</span>
                         ) : (
                           <span style={{ color: "var(--low)" }}>0 (Clean)</span>
                         )}
@@ -231,7 +228,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                   Risk Findings ({filteredFindings.length})
                 </h2>
                 <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  {ruleFindingsCount} Deterministic Rule findings • {agentFindingsCount} Advisory observations
+                  {ruleFindingsCount} rule, {scannerFindingsCount} scanner, {agentFindingsCount} advisory
                 </div>
               </div>
 
@@ -255,8 +252,9 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                   style={{ padding: "5px 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", fontSize: 12 }}
                 >
                   <option value="all">All Sources</option>
-                  <option value="rule">Deterministic Rules Only</option>
-                  <option value="agent">Advisory Agents Only</option>
+                  <option value="rule">Rules</option>
+                  <option value="scanner">Scanners</option>
+                  <option value="agent">Advisory</option>
                 </select>
 
                 <select
@@ -270,6 +268,8 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                   <option value="recovery">Recovery</option>
                   <option value="dependency">Dependency</option>
                   <option value="governance">Governance</option>
+                  <option value="maintainability">Maintainability</option>
+                  <option value="observability">Observability</option>
                 </select>
               </div>
             </div>
@@ -321,7 +321,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                           </span>
                         </div>
                         <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                          {finding.evidence.slice(0, 140)}...
+                          {finding.evidence.length > 140 ? `${finding.evidence.slice(0, 140)}...` : finding.evidence}
                         </div>
                       </div>
                     </div>
@@ -342,7 +342,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
               Record Reviewer Decision
             </h2>
             <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 14 }}>
-              Human governance sign-off. Log approval, rejection, or required changes into immutable audit log. (Does not deploy).
+              Record an approval, rejection or change request in the audit trail. This does not deploy anything.
             </p>
 
             {decisionStatus && (
@@ -367,6 +367,20 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                 </select>
               </div>
 
+              <div style={{ width: 200 }}>
+                <label htmlFor="reviewer" style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
+                  Reviewer (required)
+                </label>
+                <input
+                  id="reviewer"
+                  type="text"
+                  placeholder="Name or team"
+                  value={reviewer}
+                  onChange={(e) => setReviewer(e.target.value)}
+                  style={{ width: "100%", padding: "7px 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}
+                />
+              </div>
+
               <div style={{ flex: 1, minWidth: 260 }}>
                 <label style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: 4 }}>
                   Review Notes
@@ -380,7 +394,7 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({ workflowId, onNaviga
                 />
               </div>
 
-              <button className="btn btn-primary" onClick={handleRecordDecision}>
+              <button className="btn btn-primary" onClick={handleRecordDecision} disabled={!reviewer.trim()}>
                 Log Review Decision
               </button>
             </div>

@@ -1,14 +1,20 @@
 """Pytest fixtures for Deploywise AI backend test suite."""
 from __future__ import annotations
 
-import asyncio
-from typing import AsyncGenerator
+import os
+from collections.abc import AsyncGenerator
+
+# Set before the app is imported: tests must never use a key from the developer's .env
+os.environ["LLM_PROVIDER"] = "fake"
+
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.schemas import WorkflowInput, Stage, StageType, Environment, ChangeType, BlastRadius, WorkflowMetadata
+from app.core.schemas import (
+    WorkflowInput,
+)
 from app.db.models import Base
 from app.db.session import get_session
 from app.main import app

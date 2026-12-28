@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timeutils import iso_utc
 from app.db.models import AuditEventModel
 from app.db.session import get_session
 
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 
 @router.get("")
 async def list_audit_events(
-    db: Annotated[AsyncSession, Depends(get_session)],
+    db: Annotated[AsyncSession, Depends(get_session, scope="function")],
     workflow_id: str | None = Query(default=None),
     action: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
@@ -42,7 +43,7 @@ async def list_audit_events(
         "items": [
             {
                 "id": e.id,
-                "timestamp": e.timestamp.isoformat(),
+                "timestamp": iso_utc(e.timestamp),
                 "actor": e.actor,
                 "action": e.action,
                 "entity_type": e.entity_type,

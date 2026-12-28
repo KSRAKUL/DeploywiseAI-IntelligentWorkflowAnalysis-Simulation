@@ -6,18 +6,106 @@ the Existing Reconstructed Workflow and the Recommended Improved Architecture.
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from app.core.schemas import (
     DiagramDiffItem,
     DiagramEdge,
     DiagramNode,
     Finding,
-    Stage,
     StageType,
     WorkflowDiagramModel,
     WorkflowInput,
 )
+
+
+@dataclass(frozen=True)
+class _Gate:
+    """A safety gate the target pipeline must contain."""
+
+    rule_id: str
+    stage_id: str
+    stage_type: StageType
+    satisfied_by: frozenset[StageType]
+    title: str
+    description: str
+    rationale: str
+    only_when_flagged: bool = False
+
+
+# Delivery order of the target pipeline; stages in the same phase run in parallel
+_PHASES: list[set[StageType]] = [
+    {StageType.BUILD},
+    {StageType.UNIT_TEST, StageType.INTEGRATION_TEST, StageType.CUSTOM},
+    {StageType.DEPENDENCY_CHECK, StageType.SECRETS_SCAN, StageType.SECURITY_SCAN},
+    {StageType.STAGING_DEPLOY},
+    {StageType.STAGING_VALIDATION},
+    {StageType.APPROVAL},
+    {StageType.ROLLBACK_PLAN},
+    {StageType.DEPLOY_PRODUCTION},
+    {StageType.MONITORING_CHECK, StageType.NOTIFY},
+]
+
+_GATES: list[_Gate] = [
+    _Gate(
+        "R01", "rec-automated-tests", StageType.UNIT_TEST,
+        frozenset({StageType.UNIT_TEST, StageType.INTEGRATION_TEST}),
+        "Automated Test Suite",
+        "Add a mandatory automated test gate that fails the pipeline.",
+        "Prevents untested code from reaching production (R01).",
+    ),
+    _Gate(
+        "R08", "rec-dependency-check", StageType.DEPENDENCY_CHECK,
+        frozenset({StageType.DEPENDENCY_CHECK}),
+        "Dependency Check",
+        "Verify changed dependencies before release.",
+        "Changed packages can introduce incompatible or vulnerable versions (R08).",
+        only_when_flagged=True,
+    ),
+    _Gate(
+        "R02", "rec-security-scan", StageType.SECURITY_SCAN,
+        frozenset({StageType.SECURITY_SCAN}),
+        "Security Scan",
+        "Add a static analysis and vulnerability scan gate.",
+        "Finds known vulnerabilities before artifacts are deployed (R02).",
+    ),
+    _Gate(
+        "R10", "rec-staging-deploy", StageType.STAGING_DEPLOY,
+        frozenset({StageType.STAGING_DEPLOY}),
+        "Staging Deployment",
+        "Deploy the artifact to a pre-production environment.",
+        "Exposes configuration problems before customers see them (R10).",
+    ),
+    _Gate(
+        "R10", "rec-staging-validation", StageType.STAGING_VALIDATION,
+        frozenset({StageType.STAGING_VALIDATION}),
+        "Staging Validation",
+        "Run smoke tests against the staging deployment.",
+        "A staging deployment only reduces risk when it is verified (R10).",
+    ),
+    _Gate(
+        "R03", "rec-approval-gate", StageType.APPROVAL,
+        frozenset({StageType.APPROVAL}),
+        "Release Approval",
+        "Require sign-off by a designated release owner.",
+        "Ensures a person reviewed the change before production (R03).",
+    ),
+    _Gate(
+        "R04", "rec-rollback-plan", StageType.ROLLBACK_PLAN,
+        frozenset({StageType.ROLLBACK_PLAN}),
+        "Rollback Plan",
+        "Prepare and verify a rollback path before deploying.",
+        "Shortens recovery when a deployment fails (R04).",
+    ),
+    _Gate(
+        "R07", "rec-monitoring-probe", StageType.MONITORING_CHECK,
+        frozenset({StageType.MONITORING_CHECK}),
+        "Post-Deploy Health Check",
+        "Check latency, error rate and availability after rollout.",
+        "Detects failed deployments before users report them (R07).",
+    ),
+]
 
 
 class WorkflowDiagramGenerator:
@@ -34,7 +122,7 @@ class WorkflowDiagramGenerator:
         Generate (existing_diagram, recommended_diagram, comparison_diff).
         """
         existing = cls.generate_existing_diagram(workflow, findings, is_diagram_inferred)
-        recommended, diff = cls.generate_recommended_diagram(workflow, findings, existing)
+        recommended, diff = cls.generate_recommended_diagram(workflow, findings)
         return existing, recommended, diff
 
     @classmethod
@@ -49,7 +137,6 @@ class WorkflowDiagramGenerator:
         """Constructs the delivery pipeline diagram with custom title and node styling."""
         nodes: list[DiagramNode] = []
         edges: list[DiagramEdge] = []
-        missing_gates: list[str] = []
 
         # Map stage IDs to findings affecting them
         stage_issues: dict[str, list[str]] = {}
@@ -68,19 +155,7 @@ class WorkflowDiagramGenerator:
             else:
                 status = "confirmed"
 
-            nodes.append(
-                DiagramNode(
-                    id=s.id,
-                    label=s.name or s.id,
-                    stage_type=s.type.value if hasattr(s.type, "value") else str(s.type),
-                    status=status,
-                    environment="production" if s.type == StageType.DEPLOY_PRODUCTION else (
-                        "staging" if s.type == StageType.STAGING_DEPLOY else None
-                    ),
-                    owner=s.owner,
-                    issues=issues,
-                )
-            )
+            nodes.append(cls._node(s.id, s.name, s.type, status, s.owner, issues))
 
             for dep in s.depends_on:
                 edges.append(
@@ -101,7 +176,7 @@ class WorkflowDiagramGenerator:
             "  classDef unverified fill:#F8FAFC,stroke:#94A3B8,stroke-width:1.5px,stroke-dasharray:4 4,color:#334155;",
             "  classDef proposed fill:#EFF6FF,stroke:#2563EB,stroke-width:2.5px,color:#1E3A8A;",
             "",
-            f"  subgraph {title}",
+            f'  subgraph pipeline["{title}"]',
         ]
 
         for n in nodes:
@@ -118,7 +193,6 @@ class WorkflowDiagramGenerator:
             nodes=nodes,
             edges=edges,
             total_stages=len(nodes),
-            missing_gates=missing_gates,
         )
 
     @classmethod
@@ -126,146 +200,67 @@ class WorkflowDiagramGenerator:
         cls,
         workflow: WorkflowInput,
         findings: Sequence[Finding],
-        existing_diagram: WorkflowDiagramModel,
     ) -> tuple[WorkflowDiagramModel, list[DiagramDiffItem]]:
         """
-        Synthesizes a proposed improved workflow architecture that incorporates all
-        necessary safety gates, security checks, and deployment verifications.
+        Build the target pipeline: every existing stage in delivery order plus missing gates.
+
+        A gate whose stage exists but does not protect production (its rule still fires) is
+        reported as reordered instead of being added twice.
         """
-        existing_types = {s.type for s in workflow.stages}
-        diff: list[DiagramDiffItem] = []
-
-        # Baseline stages from existing
-        rec_stages: list[dict] = []
-        for s in workflow.stages:
-            rec_stages.append({
-                "id": s.id,
-                "label": s.name or s.id,
-                "type": s.type,
-                "status": "confirmed",
-                "depends_on": list(s.depends_on),
-                "is_new": False,
-            })
-
-        # Identify required safety gates according to rule findings
         rule_ids = {f.rule_id for f in findings}
+        existing_types = {s.type for s in workflow.stages}
+        phases: list[list[DiagramNode]] = [[] for _ in _PHASES]
 
-        # 1. Missing Automated Tests (R01 / R09)
-        if StageType.UNIT_TEST not in existing_types or "R01" in rule_ids:
+        for stage in workflow.stages:
+            phase = next((i for i, types in enumerate(_PHASES) if stage.type in types), 1)
+            phases[phase].append(cls._node(stage.id, stage.name, stage.type, "confirmed", stage.owner))
+
+        diff: list[DiagramDiffItem] = []
+        for gate in _GATES:
+            exists = bool(existing_types.intersection(gate.satisfied_by))
+            flagged = gate.rule_id in rule_ids
+            if exists and not flagged:
+                continue
+            if gate.only_when_flagged and not flagged:
+                continue
+            phase = next(i for i, types in enumerate(_PHASES) if gate.stage_type in types)
+            if exists:
+                moved = [s for s in workflow.stages if s.type in gate.satisfied_by]
+                diff.append(
+                    DiagramDiffItem(
+                        action="reordered",
+                        stage_id=moved[0].id,
+                        title=gate.title,
+                        description=f"Move '{moved[0].name}' so it guards every production deployment.",
+                        rationale=gate.rationale,
+                    )
+                )
+                for node in phases[phase]:
+                    if node.id in {s.id for s in moved}:
+                        node.status = "proposed_correction"
+                continue
+            phases[phase].append(
+                cls._node(gate.stage_id, gate.title, gate.stage_type, "proposed_correction", None)
+            )
             diff.append(
                 DiagramDiffItem(
                     action="added",
-                    stage_id="rec-automated-tests",
-                    title="Automated Unit & Integration Test Suite",
-                    description="Added mandatory automated test execution gate with continue_on_failure=false.",
-                    rationale="Eliminates R01/R09 risk of deploying untested or broken regression code to production.",
+                    stage_id=gate.stage_id,
+                    title=gate.title,
+                    description=gate.description,
+                    rationale=gate.rationale,
                 )
             )
-
-        # 2. Missing Security Scan (R02)
-        if StageType.SECURITY_SCAN not in existing_types or "R02" in rule_ids:
-            diff.append(
-                DiagramDiffItem(
-                    action="added",
-                    stage_id="rec-security-scan",
-                    title="Security & Vulnerability Scan (DevSecOps)",
-                    description="Added automated dependency, secret, and container static analysis gate.",
-                    rationale="Eliminates R02/R08 vulnerability windows before deploying artifacts.",
-                )
-            )
-
-        # 3. Missing Staging Validation (R10)
-        if StageType.STAGING_DEPLOY not in existing_types or "R10" in rule_ids:
-            diff.append(
-                DiagramDiffItem(
-                    action="added",
-                    stage_id="rec-staging-deploy",
-                    title="Staging Pre-Production Deployment & Smoke Test",
-                    description="Deploys artifact to pre-production staging environment and runs automated health checks.",
-                    rationale="Validates configuration and environmental parity before exposing changes to customers.",
-                )
-            )
-
-        # 4. Missing Approval Gate (R03)
-        if StageType.APPROVAL not in existing_types or "R03" in rule_ids:
-            diff.append(
-                DiagramDiffItem(
-                    action="added",
-                    stage_id="rec-approval-gate",
-                    title="Release Governance & Change Approval",
-                    description="Mandatory sign-off gate by designated release manager or authorized lead.",
-                    rationale="Ensures change verification and compliance audit trail before production activation.",
-                )
-            )
-
-        # 5. Missing Rollback Plan (R04)
-        if StageType.ROLLBACK_PLAN not in existing_types or "R04" in rule_ids:
-            diff.append(
-                DiagramDiffItem(
-                    action="added",
-                    stage_id="rec-rollback-plan",
-                    title="Automated Canary Rollback Plan",
-                    description="Pre-computed canary traffic split and automated instant rollback mechanism.",
-                    rationale="Guarantees mean-time-to-recovery (MTTR) under 60 seconds if canary error rate spikes.",
-                )
-            )
-
-        # 6. Missing Post-Deployment Monitoring (R07)
-        if StageType.MONITORING_CHECK not in existing_types or "R07" in rule_ids:
-            diff.append(
-                DiagramDiffItem(
-                    action="added",
-                    stage_id="rec-monitoring-probe",
-                    title="Post-Deploy Health Probe & SLO Verification",
-                    description="Continuous telemetry check probing latency, error rates, and system metrics.",
-                    rationale="Detects stealth deployment failures immediately post-rollout.",
-                )
-            )
-
-        # Reconstruct optimal pipeline DAG
-        ideal_sequence = [
-            ("build", "Build & Package Artifact", StageType.BUILD),
-            ("rec-automated-tests", "Automated Unit & Integration Tests", StageType.UNIT_TEST),
-            ("rec-security-scan", "Security Scan (SAST, Secrets, Deps)", StageType.SECURITY_SCAN),
-            ("rec-staging-deploy", "Staging Deploy & Smoke Validation", StageType.STAGING_DEPLOY),
-            ("rec-approval-gate", "Release Governance Approval", StageType.APPROVAL),
-            ("rec-rollback-plan", "Canary Rollback Mechanism", StageType.ROLLBACK_PLAN),
-            ("deploy_production", "Production Rollout", StageType.DEPLOY_PRODUCTION),
-            ("rec-monitoring-probe", "Post-Deploy Health Probe", StageType.MONITORING_CHECK),
-        ]
 
         rec_nodes: list[DiagramNode] = []
         rec_edges: list[DiagramEdge] = []
-        prev_node_id: str | None = None
-
-        for stage_id, label, stype in ideal_sequence:
-            is_new = any(d.stage_id == stage_id for d in diff)
-            status = "proposed_correction" if is_new else "confirmed"
-
-            rec_nodes.append(
-                DiagramNode(
-                    id=stage_id,
-                    label=label,
-                    stage_type=stype.value if hasattr(stype, "value") else str(stype),
-                    status=status,
-                    environment="production" if stype in (StageType.DEPLOY_PRODUCTION, StageType.MONITORING_CHECK) else (
-                        "staging" if stype == StageType.STAGING_DEPLOY else None
-                    ),
-                    owner="platform-team" if is_new else None,
-                    issues=[],
-                )
-            )
-
-            if prev_node_id:
-                rec_edges.append(
-                    DiagramEdge(
-                        source=prev_node_id,
-                        target=stage_id,
-                        label=None,
-                        is_inferred=False,
-                    )
-                )
-            prev_node_id = stage_id
+        previous: list[DiagramNode] = []
+        for nodes in phases:
+            if not nodes:
+                continue
+            rec_edges.extend(DiagramEdge(source=p.id, target=n.id) for p in previous for n in nodes)
+            rec_nodes.extend(nodes)
+            previous = nodes
 
         # Generate Mermaid
         rec_mermaid = [
@@ -274,7 +269,7 @@ class WorkflowDiagramGenerator:
             "  classDef confirmed fill:#F0FDF4,stroke:#16A34A,stroke-width:2px,color:#14532D;",
             "  classDef proposed fill:#EFF6FF,stroke:#2563EB,stroke-width:2.5px,color:#1E3A8A;",
             "",
-            "  subgraph Future Delivery Pipeline",
+            '  subgraph pipeline["Future Delivery Pipeline"]',
         ]
 
         for n in rec_nodes:
@@ -291,23 +286,54 @@ class WorkflowDiagramGenerator:
             nodes=rec_nodes,
             edges=rec_edges,
             total_stages=len(rec_nodes),
-            missing_gates=[d.title for d in diff],
+            missing_gates=[d.title for d in diff if d.action == "added"],
         )
 
         return diagram_model, diff
 
+    @staticmethod
+    def _node(
+        node_id: str,
+        label: str,
+        stage_type: StageType,
+        status: str,
+        owner: str | None,
+        issues: list[str] | None = None,
+    ) -> DiagramNode:
+        environment = {
+            StageType.DEPLOY_PRODUCTION: "production",
+            StageType.MONITORING_CHECK: "production",
+            StageType.STAGING_DEPLOY: "staging",
+            StageType.STAGING_VALIDATION: "staging",
+        }.get(stage_type)
+        return DiagramNode(
+            id=node_id,
+            label=label,
+            stage_type=stage_type.value,
+            status=status,
+            environment=environment,
+            owner=owner,
+            issues=issues or [],
+        )
+
+    @staticmethod
+    def _mermaid_id(stage_id: str) -> str:
+        """Prefix IDs so a stage named after a Mermaid keyword such as "end" stays valid."""
+        return "s_" + re.sub(r"[^a-zA-Z0-9_]", "_", stage_id)
+
+    @staticmethod
+    def _mermaid_text(text: str) -> str:
+        """Make untrusted text safe inside a quoted Mermaid label."""
+        cleaned = " ".join(text.replace("#", "").replace("`", "'").replace('"', "'").split())
+        return cleaned.replace("<", "#lt;").replace(">", "#gt;")
+
     @classmethod
-    def _format_mermaid_node(cls, node_id: str, label: str, stage_type: str, style_class: str) -> str:
-        """Constructs a valid, safe Mermaid node definition."""
-        safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", node_id)
-        # Escape characters that break Mermaid string escaping
-        clean_label = label.replace('"', "'").replace("[", "(").replace("]", ")").replace("\n", " ").strip()
-        clean_type = stage_type.replace('"', "'").replace("[", "(").replace("]", ")").replace("\n", " ").strip()
-        return f'    {safe_id}["{clean_label}<br/>({clean_type})"]:::{style_class}'
+    def _format_mermaid_node(cls, node_id: str, label: str, stage_type: str, style: str) -> str:
+        """Build a Mermaid node definition."""
+        text = f"{cls._mermaid_text(label)}<br/>({stage_type})"
+        return f'    {cls._mermaid_id(node_id)}["{text}"]:::{style}'
 
     @classmethod
     def _format_mermaid_edge(cls, source_id: str, target_id: str) -> str:
-        """Constructs a valid, safe Mermaid edge definition."""
-        safe_src = re.sub(r"[^a-zA-Z0-9_-]", "_", source_id)
-        safe_tgt = re.sub(r"[^a-zA-Z0-9_-]", "_", target_id)
-        return f"    {safe_src} --> {safe_tgt}"
+        """Build a Mermaid edge definition."""
+        return f"    {cls._mermaid_id(source_id)} --> {cls._mermaid_id(target_id)}"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+
 import httpx
 
 from app.config import settings
@@ -20,24 +21,34 @@ class GeminiLLM(LLMProvider):
     ) -> None:
         self._api_key = (
             api_key
-            or getattr(settings, "gemini_api_key", None)
+            or settings.gemini_api_key
             or os.environ.get("GEMINI_API_KEY")
             or os.environ.get("GOOGLE_API_KEY")
             or ""
         )
-        self._model = model or getattr(settings, "gemini_model", "gemini-1.5-flash")
+        self._model = model or settings.gemini_model
         self._timeout = timeout or settings.llm_timeout_seconds
         self._temperature = temperature or settings.llm_temperature
 
-    async def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def _headers(self) -> dict[str, str]:
+        # Sent as a header, not a query parameter, so the key never appears in logged URLs
+        return {"x-goog-api-key": self._api_key}
+
+    async def complete(
+        self, system_prompt: str, user_prompt: str, *, json_output: bool = True
+    ) -> str:
         """Send a completion request to Google Gemini API."""
         if not self._api_key:
             raise ValueError("GEMINI_API_KEY or GOOGLE_API_KEY is not configured.")
 
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self._model}:generateContent?key={self._api_key}"
+            f"{self._model}:generateContent"
         )
+
+        generation_config: dict[str, object] = {"temperature": self._temperature}
+        if json_output:
+            generation_config["responseMimeType"] = "application/json"
 
         payload = {
             "contents": [
@@ -46,14 +57,11 @@ class GeminiLLM(LLMProvider):
                     "parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}],
                 }
             ],
-            "generationConfig": {
-                "temperature": self._temperature,
-                "responseMimeType": "application/json",
-            },
+            "generationConfig": generation_config,
         }
 
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            response = await client.post(url, json=payload)
+            response = await client.post(url, json=payload, headers=self._headers())
             response.raise_for_status()
             data = response.json()
             candidates = data.get("candidates", [])
@@ -69,9 +77,9 @@ class GeminiLLM(LLMProvider):
         if not self._api_key:
             return False
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={self._api_key}"
+            url = "https://generativelanguage.googleapis.com/v1beta/models"
             async with httpx.AsyncClient(timeout=5) as client:
-                resp = await client.get(url)
+                resp = await client.get(url, headers=self._headers())
                 return resp.status_code == 200
         except Exception:
             return False

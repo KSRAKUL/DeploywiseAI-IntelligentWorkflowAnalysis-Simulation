@@ -1,24 +1,28 @@
-version: '3.8'
-
 services:
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     ports:
       - "8000:8000"
     environment:
-      - ENVIRONMENT=production
-      - LLM_PROVIDER=fake
-      - DATABASE_URL=sqlite+aiosqlite:///./deploywise.db
+      ENVIRONMENT: production
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      DATABASE_URL: sqlite+aiosqlite:////var/lib/deploywise/deploywise.db
     volumes:
-      - ./backend/data:/app/data
+      - deploywise-data:/var/lib/deploywise
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
     ports:
-      - "3000:80"
+      - "3000:8080"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+
+volumes:
+  deploywise-data:

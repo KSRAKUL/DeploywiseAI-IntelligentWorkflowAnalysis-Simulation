@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 from app.core.schemas import Finding, ProjectStructure, RemediationItem, ScannerResult, Verdict
+from app.llm.factory import get_llm_provider
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,6 @@ async def generate_ai_summary(
     Returns None if AI is unavailable or fails — deterministic results are unaffected.
     """
     try:
-        from app.llm.factory import get_llm_provider
         llm = get_llm_provider()
 
         # Build safe, structured evidence summary — avoid sending raw file contents
@@ -126,11 +126,11 @@ Based on this verified assessment evidence, provide a clear, actionable technica
 for the engineering team. Focus on the most critical risks and specific improvement steps.
 """.strip()
 
-        result = await llm.complete(_SYSTEM_PROMPT, user_prompt)
+        result = await llm.complete(_SYSTEM_PROMPT, user_prompt, json_output=False)
 
         # Validate result is non-empty plain text
         if not result or not isinstance(result, str) or len(result.strip()) < 50:
-            logger.warning("AI summary returned empty or too short response.")
+            logger.info("AI summary skipped: the provider returned no usable text.")
             return None
 
         # Return plain text — truncate if excessively long
@@ -140,5 +140,5 @@ for the engineering team. Focus on the most critical risks and specific improvem
         return text
 
     except Exception as exc:
-        logger.warning(f"AI summary generation unavailable: {exc}")
+        logger.warning("AI summary generation unavailable: %s", exc)
         return None

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Finding, Stage } from "../types";
-import { Box, Layers, User, AlertCircle, ShieldAlert, CheckCircle, ArrowRight } from "lucide-react";
+import { Box, Layers, User, AlertCircle, ShieldAlert, CheckCircle } from "lucide-react";
 
 interface GraphCanvasProps {
   stages: Stage[];
@@ -64,20 +64,20 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--text-secondary)" }}>
           <Layers size={16} />
-          <span>Workflow Directed Acyclic Graph ({stages.length} stages)</span>
+          <span>{stages.length} stages</span>
         </div>
         <div style={{ display: "flex", gap: 6 }}>
           <button
             className={`btn btn-sm ${viewMode === "canvas" ? "btn-primary" : "btn-secondary"}`}
             onClick={() => setViewMode("canvas")}
           >
-            Visual Canvas
+            Diagram
           </button>
           <button
             className={`btn btn-sm ${viewMode === "table" ? "btn-primary" : "btn-secondary"}`}
             onClick={() => setViewMode("table")}
           >
-            Accessible Table
+            Table
           </button>
         </div>
       </div>
@@ -154,7 +154,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                         <User size={11} /> {stage.owner || <em style={{ color: "var(--critical)" }}>Unowned</em>}
                       </span>
                       {stage.depends_on.length > 0 && (
-                        <span style={{ fontSize: 10 }}>← {stage.depends_on.length} deps</span>
+                        <span style={{ fontSize: 10 }}>{stage.depends_on.length} {stage.depends_on.length === 1 ? "dependency" : "dependencies"}</span>
                       )}
                     </div>
                   </div>

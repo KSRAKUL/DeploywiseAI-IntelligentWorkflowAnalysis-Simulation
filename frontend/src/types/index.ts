@@ -140,6 +140,7 @@ export interface WhatIfOperation {
 export interface WhatIfResult {
   original_analysis: AnalysisResult;
   proposed_analysis: AnalysisResult;
+  proposed_workflow?: WorkflowInput | null;
   score_delta: number;
   assurance_score_delta?: number;
   verdict_change: boolean;
@@ -189,8 +190,10 @@ export interface HealthStatus {
   version: string;
   environment: string;
   llm: {
-    provider: string;
+    configured_provider: string;
+    provider_name: string;
     status: string;
+    gemini_key_configured: boolean;
   };
   database: string;
 }

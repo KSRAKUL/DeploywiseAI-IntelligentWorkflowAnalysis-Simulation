@@ -4,34 +4,34 @@ End-to-end pipeline: Ingest -> Discover -> Scan -> Topology Graph -> Rules -> Sc
 """
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import uuid
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.graph import WorkflowGraph
 from app.core.policy import get_default_policy
 from app.core.schemas import (
-    AssessmentCoverage,
     AssessmentInputType,
-    Category,
-    CategoryScore,
     Finding,
-    FindingSource,
     ProjectAssessmentResponse,
     ProjectStructure,
     RemediationItem,
-    ScannerResult,
-    ScannerStatus,
     Severity,
     Verdict,
     WorkflowInput,
 )
 from app.core.scoring import compute_score, run_all_rules
-from app.db.models import AnalysisModel, AuditEventModel, FindingModel, WorkflowModel, WorkflowVersionModel
+from app.core.timeutils import utcnow
+from app.db.models import (
+    AnalysisModel,
+    AssessmentSnapshotModel,
+    WorkflowModel,
+    WorkflowVersionModel,
+)
+from app.db.repository import finding_to_model, record_audit
 from app.ingestion.cicd_parser import parse_cicd_content
 from app.ingestion.diagram_parser import DiagramWorkflowParser
 from app.ingestion.git_repo import GitRepoIngestor
@@ -56,7 +56,9 @@ class ProjectAssessmentService:
     async def assess_github_repo(self, repo_url: str, branch: str | None = None) -> ProjectAssessmentResponse:
         """Clones, discovers, scans, and assesses a public or authorized Git repository."""
         ingestor = GitRepoIngestor()
-        local_path, commit_sha, resolved_branch = ingestor.clone_and_pin(repo_url, branch_or_tag=branch)
+        local_path, commit_sha, resolved_branch = await asyncio.to_thread(
+            ingestor.clone_and_pin, repo_url, branch_or_tag=branch
+        )
         try:
             return await self._assess_workspace(
                 workspace_path=local_path,
@@ -72,7 +74,7 @@ class ProjectAssessmentService:
     async def assess_zip_archive(self, zip_bytes: bytes, filename: str) -> ProjectAssessmentResponse:
         """Safely extracts, discovers, scans, and assesses a ZIP source archive."""
         extractor = SafeZipExtractor()
-        local_path = extractor.extract(zip_bytes)
+        local_path = await asyncio.to_thread(extractor.extract, zip_bytes)
         try:
             return await self._assess_workspace(
                 workspace_path=local_path,
@@ -89,8 +91,9 @@ class ProjectAssessmentService:
         # Create lightweight temporary directory for scanning
         with tempfile.TemporaryDirectory(prefix="deploywise_cicd_") as tmp_dir:
             tmp_path = Path(tmp_dir)
-            target_file = tmp_path / filename_hint
-            target_file.parent.mkdir(parents=True, exist_ok=True)
+            # The hint is client-supplied: keep only its last component so it cannot leave tmp_dir
+            safe_name = PurePosixPath(filename_hint.replace("\\", "/").replace(":", "_")).name
+            target_file = tmp_path / (safe_name if safe_name not in ("", "..") else "workflow.yml")
             target_file.write_text(content, encoding="utf-8")
 
             return await self._assess_workspace(
@@ -109,7 +112,9 @@ class ProjectAssessmentService:
             inferred_relationships,
             unknown_details,
             evidence_boundaries,
-        ) = self.diagram_parser.parse_image_or_document(file_bytes, filename=filename)
+        ) = await asyncio.to_thread(
+            self.diagram_parser.parse_image_or_document, file_bytes, filename=filename
+        )
 
         with tempfile.TemporaryDirectory(prefix="deploywise_diag_") as tmp_dir:
             return await self._assess_workspace(
@@ -133,15 +138,16 @@ class ProjectAssessmentService:
         commit_sha: str | None = None,
         branch: str | None = None,
         override_workflow: WorkflowInput | None = None,
-        extra_notes: list[str] | None = None,
         observed_facts: list[str] | None = None,
         inferred_relationships: list[str] | None = None,
         unknown_details: list[str] | None = None,
         evidence_boundaries: list[str] | None = None,
     ) -> ProjectAssessmentResponse:
         """Core unified assessment pipeline."""
-        now = datetime.now(timezone.utc)
+        now = utcnow()
         assessment_id = str(uuid.uuid4())
+
+        workflow_is_inferred = input_type == AssessmentInputType.DIAGRAM
 
         # 1. Project Structure Discovery
         if override_workflow is not None:
@@ -157,13 +163,25 @@ class ProjectAssessmentService:
             )
             wf_input = override_workflow
         else:
-            structure, detected_wf = self.discovery_engine.inspect_workspace(
-                workspace_path, commit_sha=commit_sha, branch=branch
+            structure, wf_input, workflow_is_inferred = await asyncio.to_thread(
+                self.discovery_engine.inspect_workspace,
+                workspace_path,
+                project_name=project_name,
+                commit_sha=commit_sha,
+                branch=branch,
             )
-            wf_input = detected_wf or self.discovery_engine._generate_baseline_workflow(structure, project_name)
+            if workflow_is_inferred:
+                inferred_relationships = [
+                    *(inferred_relationships or []),
+                    "No readable CI/CD workflow was found. The pipeline shown is an assumed "
+                    "Build, Test, Deploy baseline, so its workflow findings describe that "
+                    "assumption rather than an observed pipeline.",
+                ]
 
         # 2. Run Scanner Orchestrator (native secrets, deps, Docker + external tools)
-        scanner_findings, scanner_results, coverage = self.scanner_orchestrator.run_all_scans(workspace_path)
+        scanner_findings, scanner_results, coverage = await asyncio.to_thread(
+            self.scanner_orchestrator.run_all_scans, workspace_path
+        )
 
         # Generate IDs
         workflow_id = str(uuid.uuid4())
@@ -171,7 +189,7 @@ class ProjectAssessmentService:
 
         # 3. Build Graph & Evaluate Deterministic Workflow Rules (R01 - R10)
         graph = WorkflowGraph(wf_input)
-        rule_findings = run_all_rules(graph, self.policy)
+        rule_findings = run_all_rules(graph)
 
         # Combine verified findings
         all_findings: list[Finding] = rule_findings + scanner_findings
@@ -247,7 +265,7 @@ class ProjectAssessmentService:
         existing_diagram, recommended_diagram, diagram_comparison = WorkflowDiagramGenerator.generate_both(
             workflow=wf_input,
             findings=all_findings,
-            is_diagram_inferred=(input_type == AssessmentInputType.DIAGRAM),
+            is_diagram_inferred=workflow_is_inferred,
         )
 
         # 5d. Developer Motivation & Guidance
@@ -284,7 +302,7 @@ class ProjectAssessmentService:
             id=workflow_version_id,
             workflow_id=workflow_id,
             version_number=1,
-            payload=wf_input.model_dump(),
+            payload=wf_input.model_dump(mode="json"),
             schema_version="1.0",
             created_at=now,
         )
@@ -299,7 +317,7 @@ class ProjectAssessmentService:
             score=risk_score,
             verdict=verdict.value,
             is_blocked=is_blocked,
-            category_scores=[cs.model_dump() for cs in category_scores],
+            category_scores=[cs.model_dump(mode="json") for cs in category_scores],
             status="complete",
             created_at=now,
             completed_at=now,
@@ -307,31 +325,10 @@ class ProjectAssessmentService:
         self.db.add(analysis_model)
 
         for f in all_findings:
-            f_model = FindingModel(
-                id=str(uuid.uuid4()),
-                analysis_id=assessment_id,
-                finding_id=f.finding_id,
-                source=f.source.value,
-                rule_id=f.rule_id,
-                rule_version=f.rule_version,
-                category=f.category.value,
-                severity=f.severity.value,
-                blocking=f.blocking,
-                advisory=f.advisory,
-                stage_ids=f.stage_ids,
-                title=f.title,
-                evidence=f.evidence,
-                why_it_matters=f.why_it_matters,
-                recommended_fix=f.recommended_fix,
-                verification_criteria=f.verification_criteria,
-                confidence=f.confidence,
-            )
-            self.db.add(f_model)
+            self.db.add(finding_to_model(f, assessment_id))
 
-        # Audit Event
-        audit_event = AuditEventModel(
-            id=str(uuid.uuid4()),
-            timestamp=now,
+        record_audit(
+            self.db,
             actor="system",
             action="project_assessment_completed",
             entity_type="assessment",
@@ -348,12 +345,7 @@ class ProjectAssessmentService:
                 "diagram_generated": existing_diagram is not None,
             },
         )
-        self.db.add(audit_event)
-
-        await self.db.commit()
-
-        # Build response
-        return ProjectAssessmentResponse(
+        response = ProjectAssessmentResponse(
             assessment_id=assessment_id,
             project_name=project_name,
             input_type=input_type,
@@ -381,3 +373,10 @@ class ProjectAssessmentService:
             evidence_boundaries=evidence_boundaries,
             developer_encouragement=developer_encouragement,
         )
+        self.db.add(
+            AssessmentSnapshotModel(
+                analysis_id=assessment_id, payload=response.model_dump(mode="json")
+            )
+        )
+        await self.db.commit()
+        return response

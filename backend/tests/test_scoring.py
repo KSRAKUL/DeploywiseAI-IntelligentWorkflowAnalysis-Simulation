@@ -1,8 +1,6 @@
 """Unit tests for deterministic scoring engine (7 tests)."""
 from __future__ import annotations
 
-import pytest
-
 from app.core.policy import get_default_policy
 from app.core.schemas import (
     Category,
@@ -150,7 +148,7 @@ def test_bankers_rounding_behavior():
 
 def test_canonical_regression_score():
     """
-    CLAUDE.md frozen regression test:
+    Frozen regression test:
     Security=50, Testing=15, Recovery=65, Dependency=0, Governance=80
     Weighted: 0.25*50 + 0.25*15 + 0.20*65 + 0.15*0 + 0.15*80 = 41.25 -> 41
     Verdict: BLOCKED (R02 + R03 are blocking)

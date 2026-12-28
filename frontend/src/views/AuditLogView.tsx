@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { AuditEvent } from "../types";
-import { Shield, Clock, User, FileText, CheckCircle2 } from "lucide-react";
+import { Shield, User } from "lucide-react";
 
 export const AuditLogView: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -28,9 +28,9 @@ export const AuditLogView: React.FC = () => {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Immutable Audit Trail</h1>
+          <h1 className="page-title">Audit Trail</h1>
           <p className="page-description">
-            Append-only governance record of all workflow analyses, simulations, policy evaluations, and reviewer decisions.
+            Workflow analyses, simulations, project assessments and reviewer decisions, newest first.
           </p>
         </div>
       </div>
@@ -39,6 +39,10 @@ export const AuditLogView: React.FC = () => {
         {loading ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-secondary)" }}>
             Loading audit records...
+          </div>
+        ) : error ? (
+          <div style={{ padding: 40, textAlign: "center", color: "var(--critical)" }}>
+            Could not load the audit trail: {error}
           </div>
         ) : events.length === 0 ? (
           <div style={{ padding: 40, textAlign: "center" }}>

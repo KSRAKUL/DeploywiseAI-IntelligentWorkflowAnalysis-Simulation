@@ -7,7 +7,7 @@ Algorithm (FROZEN — see DECISIONS.md for any changes):
   2. Cap each category score at category_cap (default 100).
   3. weighted_sum = sum(category_score * weight for all categories)
   4. final_score = round(weighted_sum) using Python built-in round()
-  5. If any blocking finding exists -> verdict = BLOCKED (regardless of score).
+  5. If any blocking rule or scanner finding exists -> verdict = BLOCKED (regardless of score).
   6. Else: score >= high_risk_threshold -> HIGH_RISK
            score >= review_threshold    -> NEEDS_REVIEW
            else                         -> PASS
@@ -23,7 +23,9 @@ REGRESSION TEST (must pass permanently):
 """
 from __future__ import annotations
 
+from app.core.graph import WorkflowGraph
 from app.core.policy import PolicyConfig, get_default_policy
+from app.core.rules.registry import get_all_rules
 from app.core.schemas import (
     AnalysisResult,
     AnalysisStatus,
@@ -33,6 +35,7 @@ from app.core.schemas import (
     FindingSource,
     Verdict,
 )
+from app.core.timeutils import utcnow
 
 
 def compute_score(
@@ -94,11 +97,11 @@ def compute_score(
     final_score = round(weighted_sum)
     # Clamp to [0, 100] for safety
     final_score = max(0, min(100, final_score))
-    # Human-psychology delivery assurance score: 100/100 is perfect/clean pass
-    assurance_score = max(0, min(100, 100 - final_score))
 
     # Step 6: Determine verdict
-    has_blocker = any(f.blocking for f in rule_findings)
+    # Scanner findings add no points, but a blocking one (e.g. a leaked credential) still
+    # stops the release. Agent findings can never block.
+    has_blocker = any(f.blocking for f in findings if f.source != FindingSource.AGENT)
 
     if has_blocker:
         verdict = Verdict.BLOCKED
@@ -109,8 +112,6 @@ def compute_score(
     else:
         verdict = Verdict.PASS
 
-    from datetime import datetime
-
     return AnalysisResult(
         workflow_id=workflow_id,
         workflow_version_id=workflow_version_id,
@@ -118,33 +119,29 @@ def compute_score(
         rule_set_version=policy.rule_set_version,
         status=AnalysisStatus.COMPLETE,
         score=final_score,
-        assurance_score=assurance_score,
         verdict=verdict,
         is_blocked=has_blocker,
         category_scores=category_scores,
         findings=findings,  # Includes both rule and agent findings
         agent_run_ids=agent_run_ids or [],
-        completed_at=datetime.utcnow(),
+        completed_at=utcnow(),
     )
 
 
-def run_all_rules(
-    graph,  # WorkflowGraph — avoiding circular import
-    policy: PolicyConfig | None = None,
-) -> list[Finding]:
+class InvalidWorkflowGraphError(ValueError):
+    """The workflow graph cannot be analyzed."""
+
+
+def run_all_rules(graph: WorkflowGraph) -> list[Finding]:
     """
     Run all registered deterministic rules against the workflow graph.
-    Returns combined list of all findings.
-    """
-    from app.core.rules.registry import get_all_rules
 
-    all_findings: list[Finding] = []
-    for rule in get_all_rules():
-        try:
-            findings = rule.evaluate(graph)
-            all_findings.extend(findings)
-        except Exception:
-            # Rules must not crash the analysis — log but continue
-            # In production this would be logged to structured logger
-            pass
-    return all_findings
+    Raises InvalidWorkflowGraphError for cyclic graphs, which have no execution order.
+    Rule errors propagate on purpose: skipping a crashed safety rule would report a
+    clean result that was never verified.
+    """
+    if graph.has_cycles():
+        raise InvalidWorkflowGraphError(
+            next(e.message for e in graph.errors if e.code == "CYCLIC_DEPENDENCY")
+        )
+    return [finding for rule in get_all_rules() for finding in rule.evaluate(graph)]

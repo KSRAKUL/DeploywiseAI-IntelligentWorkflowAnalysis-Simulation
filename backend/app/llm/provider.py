@@ -8,8 +8,10 @@ class LLMProvider(ABC):
     """Abstract base for all LLM adapters."""
 
     @abstractmethod
-    async def complete(self, system_prompt: str, user_prompt: str) -> str:
-        """Return the LLM completion as a raw string."""
+    async def complete(
+        self, system_prompt: str, user_prompt: str, *, json_output: bool = True
+    ) -> str:
+        """Return the completion as a raw string: JSON by default, or plain text."""
 
     @abstractmethod
     async def health_check(self) -> bool:

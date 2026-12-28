@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
-import mermaid from "mermaid";
+import React, { useEffect, useState } from "react";
 import { Download, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
 
 interface MermaidViewerProps {
@@ -8,58 +7,40 @@ interface MermaidViewerProps {
 }
 
 export const MermaidViewer: React.FC<MermaidViewerProps> = ({ id, chart }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
   const [svgContent, setSvgContent] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
 
   useEffect(() => {
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: "neutral",
-      securityLevel: "loose",
-      fontFamily: "Inter, sans-serif",
-      flowchart: {
-        curve: "basis",
-        htmlLabels: true,
-      },
-    });
+    let cancelled = false;
 
     const renderChart = async () => {
       if (!chart) return;
       try {
+        // Loaded on demand: Mermaid is larger than the rest of the application
+        const { default: mermaid } = await import("mermaid");
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: "neutral",
+          securityLevel: "strict",
+          fontFamily: "Inter, sans-serif",
+          flowchart: { curve: "basis", htmlLabels: true },
+        });
         setError(null);
         const uniqueId = `mermaid-${id}-${Math.random().toString(36).substring(2, 9)}`;
-        // Pre-sanitize chart to fix unquoted labels or unescaped characters
-        const safeChart = chart
-          .split("\n")
-          .map((line) => {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith("%%") || trimmed.startsWith("subgraph") || trimmed.startsWith("end") || trimmed.startsWith("classDef") || trimmed.includes("-->")) {
-              return line;
-            }
-            const m = line.match(/^(\s*)([a-zA-Z0-9_-]+)\[([^"\]]+)\](:::.*)?$/);
-            if (m) {
-              const [, indent, nodeId, inner, cls = ""] = m;
-              const cleaned = inner
-                .replace(/\\n/g, "<br/>")
-                .replace(/\n/g, "<br/>")
-                .replace(/"/g, "'");
-              return `${indent}${nodeId}["${cleaned}"]${cls}`;
-            }
-            return line;
-          })
-          .join("\n");
-
-        const { svg } = await mermaid.render(uniqueId, safeChart);
-        setSvgContent(svg);
+        const { svg } = await mermaid.render(uniqueId, chart);
+        if (!cancelled) setSvgContent(svg);
       } catch (err: any) {
         console.error("Mermaid rendering failed:", err);
-        setError("Diagram rendering fallback. Raw code available below.");
+        if (cancelled) return;
+        setError("The diagram could not be rendered. Its source is shown below.");
       }
     };
 
     renderChart();
+    return () => {
+      cancelled = true;
+    };
   }, [id, chart]);
 
   const handleDownloadSvg = () => {
@@ -80,7 +61,7 @@ export const MermaidViewer: React.FC<MermaidViewerProps> = ({ id, chart }) => {
       {/* Controls Bar */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, paddingBottom: 8, borderBottom: "1px solid var(--border, #e2e8f0)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-secondary, #64748b)" }}>
-          <span>Interactive Architecture Canvas</span>
+          <span>Pipeline diagram</span>
         </div>
         <div style={{ display: "flex", gap: 6 }}>
           <button
@@ -133,7 +114,6 @@ export const MermaidViewer: React.FC<MermaidViewerProps> = ({ id, chart }) => {
         </div>
       ) : (
         <div
-          ref={containerRef}
           style={{
             overflowX: "auto",
             overflowY: "hidden",

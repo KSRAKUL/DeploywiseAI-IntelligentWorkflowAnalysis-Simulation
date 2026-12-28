@@ -16,14 +16,13 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   Info,
   TrendingUp,
   Layers,
   Eye,
-  Check,
   Compass,
   Copy,
+  LucideIcon,
 } from "lucide-react";
 
 interface ProjectAssessmentViewProps {
@@ -59,12 +58,12 @@ const SeverityBadge: React.FC<{ severity: string }> = ({ severity }) => {
 
 const EncouragementBanner: React.FC<{ encouragement: any }> = ({ encouragement }) => {
   if (!encouragement) return null;
-  const statusThemes: Record<string, { border: string; bg: string; icon: string; text: string }> = {
-    blocked: { border: "#dc2626", bg: "rgba(220, 38, 38, 0.05)", icon: "🛡️", text: "#b91c1c" },
-    needs_attention: { border: "#2563eb", bg: "rgba(37, 99, 235, 0.05)", icon: "💡", text: "#1d4ed8" },
-    healthy: { border: "#16a34a", bg: "rgba(22, 163, 74, 0.05)", icon: "🚀", text: "#15803d" },
-    partial_evidence: { border: "#6366f1", bg: "rgba(99, 102, 241, 0.05)", icon: "🔍", text: "#4338ca" },
-    verified: { border: "#0d9488", bg: "rgba(13, 148, 136, 0.05)", icon: "✨", text: "#0f766e" },
+  const statusThemes: Record<string, { border: string; bg: string; icon: LucideIcon; text: string }> = {
+    blocked: { border: "#dc2626", bg: "rgba(220, 38, 38, 0.05)", icon: ShieldAlert, text: "#b91c1c" },
+    needs_attention: { border: "#2563eb", bg: "rgba(37, 99, 235, 0.05)", icon: Lightbulb, text: "#1d4ed8" },
+    healthy: { border: "#16a34a", bg: "rgba(22, 163, 74, 0.05)", icon: CheckCircle2, text: "#15803d" },
+    partial_evidence: { border: "#6366f1", bg: "rgba(99, 102, 241, 0.05)", icon: Info, text: "#4338ca" },
+    verified: { border: "#0d9488", bg: "rgba(13, 148, 136, 0.05)", icon: CheckCircle2, text: "#0f766e" },
   };
   const theme = statusThemes[encouragement.status_level] || statusThemes.needs_attention;
 
@@ -81,7 +80,7 @@ const EncouragementBanner: React.FC<{ encouragement: any }> = ({ encouragement }
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ fontSize: 22 }}>{theme.icon}</span>
+        <theme.icon size={20} color={theme.border} />
         <span style={{ fontWeight: 700, fontSize: 15, color: theme.text }}>
           Developer Guidance: {encouragement.headline}
         </span>
@@ -107,12 +106,12 @@ const VerdictBanner: React.FC<{ verdict: string; score: number; isBlocked: boole
   isBlocked,
 }) => {
   const config = {
-    BLOCKED: { color: "var(--critical)", bg: "var(--critical-bg)", icon: "⛔", label: "Release Blocked" },
-    HIGH_RISK: { color: "var(--high)", bg: "rgba(234, 88, 12, 0.08)", icon: "🟠", label: "High Risk" },
-    NEEDS_REVIEW: { color: "var(--medium)", bg: "rgba(202, 138, 4, 0.08)", icon: "🟡", label: "Needs Review" },
-    PASS: { color: "var(--low)", bg: "rgba(22, 163, 74, 0.08)", icon: "✅", label: "Passed" },
-    INSUFFICIENT_EVIDENCE: { color: "var(--text-muted)", bg: "rgba(100,116,139,0.08)", icon: "⚪", label: "Insufficient Evidence" },
-  }[verdict] || { color: "var(--text-muted)", bg: "rgba(100,116,139,0.08)", icon: "⚪", label: verdict };
+    BLOCKED: { color: "var(--critical)", bg: "var(--critical-bg)", icon: ShieldAlert, label: "Release Blocked" },
+    HIGH_RISK: { color: "var(--high)", bg: "rgba(234, 88, 12, 0.08)", icon: AlertTriangle, label: "High Risk" },
+    NEEDS_REVIEW: { color: "var(--medium)", bg: "rgba(202, 138, 4, 0.08)", icon: AlertTriangle, label: "Needs Review" },
+    PASS: { color: "var(--low)", bg: "rgba(22, 163, 74, 0.08)", icon: CheckCircle2, label: "Passed" },
+    INSUFFICIENT_EVIDENCE: { color: "var(--text-muted)", bg: "rgba(100,116,139,0.08)", icon: Info, label: "Insufficient Evidence" },
+  }[verdict] || { color: "var(--text-muted)", bg: "rgba(100,116,139,0.08)", icon: Info, label: verdict };
 
   return (
     <div
@@ -129,14 +128,14 @@ const VerdictBanner: React.FC<{ verdict: string; score: number; isBlocked: boole
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <span style={{ fontSize: 24 }}>{config.icon}</span>
+        <config.icon size={26} color={config.color} />
         <div>
           <div style={{ fontWeight: 700, fontSize: 16, color: config.color }}>
             {config.label}
           </div>
           <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
             Delivery Assurance Score: <strong style={{ color: "var(--text-primary)" }}>{Math.max(0, 100 - score)}/100</strong>
-            {score > 0 ? ` (${score} risk deductions)` : " • 100% Clean Pipeline"}
+            {score > 0 ? ` (${score} risk points)` : ""}
             {isBlocked && " • Production deployment is blocked"}
           </div>
         </div>
@@ -264,7 +263,6 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
     assessment_id,
     project_name,
     input_type,
-    input_source,
     created_at,
     commit_sha,
     workflow_id,
@@ -291,7 +289,6 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
   const blockingFindings = (findings || []).filter((f: any) => f.blocking);
   const ruleFindings = (findings || []).filter((f: any) => f.source === "rule");
   const scannerFindings = (findings || []).filter((f: any) => f.source === "scanner");
-  const advisoryFindings = (findings || []).filter((f: any) => f.source === "agent");
 
   const inputTypeLabel: Record<string, string> = {
     github: "GitHub Repository",
@@ -319,7 +316,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
             <span className="badge">{inputTypeLabel[input_type] || input_type}</span>
           </div>
           <p className="page-description">
-            Full-spectrum workflow assurance assessment •{" "}
+            Assessed{" "}
             {new Date(created_at).toLocaleString()}
             {commit_sha && (
               <span style={{ marginLeft: 10, fontFamily: "monospace", fontSize: 12 }}>
@@ -405,9 +402,8 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
       {/* Section: Workflow Visual Intelligence & Corrected Architecture */}
       {(existing_workflow_diagram || recommended_workflow_diagram) && (
         <CollapsibleSection
-          title="Workflow Architecture & Visual Intelligence"
+          title="Pipeline Diagrams"
           icon={<GitBranch size={18} color="var(--accent)" />}
-          badge="Interactive Canvas"
           defaultOpen
         >
           {/* View Mode Toggle Buttons */}
@@ -420,8 +416,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
                 style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}
               >
                 <Compass size={15} />
-                <span>Recommended Improved Architecture</span>
-                <span style={{ fontSize: 10, background: "rgba(255,255,255,0.2)", padding: "1px 6px", borderRadius: 10 }}>Target</span>
+                <span>Recommended</span>
               </button>
               <button
                 type="button"
@@ -430,8 +425,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
                 style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}
               >
                 <Layers size={15} />
-                <span>Existing Reconstructed Workflow</span>
-                <span style={{ fontSize: 10, background: "rgba(255,255,255,0.2)", padding: "1px 6px", borderRadius: 10 }}>As Observed</span>
+                <span>Existing</span>
               </button>
             </div>
 
@@ -460,7 +454,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
           {diagramTab === "recommended" && recommended_workflow_diagram && (
             <div>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-                Proposed architecture incorporating missing automated safety gates, security scanners, change approvals, canary rollback, and health probes:
+                Existing stages in delivery order, with the missing gates added in blue.
               </div>
               <MermaidViewer id="recommended-workflow" chart={recommended_workflow_diagram.mermaid_code} />
             </div>
@@ -469,7 +463,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
           {diagramTab === "existing" && existing_workflow_diagram && (
             <div>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-                Reconstructed pipeline representation based on submitted diagram, CI/CD YAML, or repository manifest:
+                The pipeline as read from the submitted project.
               </div>
               <MermaidViewer id="existing-workflow" chart={existing_workflow_diagram.mermaid_code} />
             </div>
@@ -479,7 +473,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
           {(diagram_comparison || []).length > 0 && (
             <div style={{ marginTop: 20 }}>
               <h4 style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: "var(--text-primary)" }}>
-                Architectural Improvements & Required Safety Gates ({diagram_comparison.length})
+                Recommended Changes ({diagram_comparison.length})
               </h4>
               <div className="table-container">
                 <table className="data-table">
@@ -529,10 +523,31 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
               <Info size={14} color="var(--accent)" />
               <span>Evidence Boundaries & Verification Limits</span>
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.6 }}>
-              Architecture diagrams prove pipeline topology, declared stages, and designated environments.
-              Verifying credentials safety, code vulnerability elimination, and container non-root execution requires source code and filesystem scanner execution.
-            </div>
+            <ul style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.6, margin: 0, paddingLeft: 18 }}>
+              {(evidence_boundaries || []).map((item: string) => <li key={item}>{item}</li>)}
+            </ul>
+          </div>
+        </CollapsibleSection>
+      )}
+
+      {/* What was read, assumed and unknown */}
+      {[observed_facts, inferred_relationships, unknown_details].some((list) => list?.length > 0) && (
+        <CollapsibleSection title="Evidence" icon={<Eye size={18} color="var(--accent)" />} defaultOpen>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16 }}>
+            {[
+              { label: "Observed", items: observed_facts },
+              { label: "Inferred", items: inferred_relationships },
+              { label: "Unknown", items: unknown_details },
+            ]
+              .filter(({ items }) => items?.length > 0)
+              .map(({ label, items }) => (
+                <div key={label}>
+                  <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6 }}>{label}</div>
+                  <ul style={{ fontSize: 12, lineHeight: 1.6, margin: 0, paddingLeft: 18, color: "var(--text-secondary)" }}>
+                    {items.map((item: string, i: number) => <li key={i}>{item}</li>)}
+                  </ul>
+                </div>
+              ))}
           </div>
         </CollapsibleSection>
       )}
@@ -556,7 +571,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
             }}
           >
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10, fontStyle: "italic" }}>
-              ⚠️ AI-generated advisory content — does not affect risk scores or verdicts. Based on verified evidence only.
+              AI-generated and advisory. It does not affect the score or verdict.
             </div>
             <div style={{ whiteSpace: "pre-wrap" }}>{ai_summary}</div>
           </div>
@@ -663,10 +678,10 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
                     <td style={{ textTransform: "capitalize" }}>{sr.category}</td>
                     <td>
                       <span style={scannerStatusStyle(sr.status)}>
-                        {sr.status === "passed" ? "✓ Passed" :
-                         sr.status === "failed" ? "⚠ Issues Found" :
-                         sr.status?.includes("skipped") ? "— Not Installed" :
-                         sr.status === "timed_out" ? "⏱ Timed Out" :
+                        {sr.status === "passed" ? "Passed" :
+                         sr.status === "failed" ? "Issues found" :
+                         sr.status?.includes("skipped") ? "Not installed" :
+                         sr.status === "timed_out" ? "Timed out" :
                          sr.status}
                       </span>
                     </td>
@@ -690,7 +705,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
 
       {/* Findings List with 8-Point Guidance */}
       <CollapsibleSection
-        title="Comprehensive Risk Findings & Implementation Guidance"
+        title="Findings"
         icon={<AlertTriangle size={18} color="var(--accent)" />}
         badge={(findings || []).length}
         defaultOpen
@@ -773,7 +788,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
                         <div>
                           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", marginBottom: 4 }}>3. POTENTIAL CONSEQUENCE</div>
                           <div style={{ fontSize: 12, lineHeight: 1.6, background: "var(--surface)", padding: "8px 10px", borderRadius: 4, border: "1px solid var(--border)", color: "var(--critical)" }}>
-                            {f.impact || "Failure to resolve this gate exposes production systems to security compromise, rollback failure, or deployment downtime."}
+                            {f.impact || "Not specified for this finding."}
                           </div>
                         </div>
                         <div>
@@ -811,7 +826,7 @@ export const ProjectAssessmentView: React.FC<ProjectAssessmentViewProps> = ({
                           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", marginBottom: 4 }}>7. VERIFICATION STATUS</div>
                           <div style={{ fontSize: 12, lineHeight: 1.6, background: "var(--surface)", padding: "8px 10px", borderRadius: 4, border: "1px solid var(--border)" }}>
                             <span style={{ fontWeight: 600, color: f.remediation_status === "resolved" ? "var(--low)" : "var(--medium)" }}>
-                              {f.remediation_status === "resolved" ? "✓ Verified Clean" : "⏳ Pending Fix & Re-verification"}
+                              {f.remediation_status === "resolved" ? "Resolved" : "Open"}
                             </span>
                           </div>
                         </div>

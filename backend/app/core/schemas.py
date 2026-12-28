@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.core.timeutils import utcnow
 
 # ---------------------------------------------------------------------------
 # Enumerations
@@ -156,7 +157,7 @@ class WorkflowInput(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def validate_stage_ids_unique_and_deps_exist(self) -> "WorkflowInput":
+    def validate_stage_ids_unique_and_deps_exist(self) -> WorkflowInput:
         """Ensure stage IDs are unique and all depends_on references exist."""
         ids = [s.id for s in self.stages]
         if len(ids) != len(set(ids)):
@@ -204,7 +205,7 @@ class Finding(BaseModel):
     remediation_status: str = Field(default="unresolved")
 
     @model_validator(mode="after")
-    def agents_cannot_block(self) -> "Finding":
+    def agents_cannot_block(self) -> Finding:
         """Agent findings must never be blocking."""
         if self.source == FindingSource.AGENT and self.blocking:
             raise ValueError("Agent findings cannot set blocking=True")
@@ -249,8 +250,14 @@ class AnalysisResult(BaseModel):
     category_scores: list[CategoryScore]
     findings: list[Finding]
     agent_run_ids: list[str] = Field(default_factory=list)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
     completed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def derive_assurance_score(self) -> AnalysisResult:
+        """Assurance is always the complement of the risk score, never set independently."""
+        self.assurance_score = 100 - self.score
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +323,7 @@ class Decision(BaseModel):
     choice: DecisionChoice
     notes: str | None = Field(default=None, max_length=2000)
     actor: str = Field(..., min_length=1)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +348,7 @@ class ErrorResponse(BaseModel):
         code: str,
         message: str,
         details: list[ErrorDetail] | None = None,
-    ) -> "ErrorResponse":
+    ) -> ErrorResponse:
         """Create a standard error response."""
         return cls(
             error={
@@ -361,7 +368,7 @@ class AuditEvent(BaseModel):
     model_config = {"extra": "forbid"}
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=utcnow)
     actor: str
     action: str
     entity_type: str

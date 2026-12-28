@@ -33,7 +33,7 @@ class DeveloperEncouragementService:
         if is_verified_rerun and not is_blocked and blocking_count == 0:
             return DeveloperEncouragement(
                 headline="Verification Confirmed",
-                message="Nice work! The selected fixes have passed all rerun safety gates. Step by step, your delivery pipeline is becoming more reliable and maintainable.",
+                message="The selected fixes passed every safety gate in the rerun.",
                 status_level="verified",
                 call_to_action="Proceed to staging deployment validation or final release review.",
                 action_items_count=findings_count,
@@ -45,12 +45,11 @@ class DeveloperEncouragementService:
             return DeveloperEncouragement(
                 headline="Clear Path to Production Readiness",
                 message=(
-                    f"Good progress starts with visibility. {blocking_count} mandatory release {plural} "
-                    f"were identified. Every issue resolved here prevents a high-severity production incident. "
-                    f"Follow the prioritized remediation plan below to eliminate blockers systematically."
+                    f"{blocking_count} mandatory release {plural} must be resolved before production. "
+                    "Follow the prioritized remediation plan, starting with the first item."
                 ),
                 status_level="blocked",
-                call_to_action=f"Address the {blocking_count} highest-priority blockers first, then re-verify.",
+                call_to_action=f"Resolve the {blocking_count} {plural}, then run the assessment again.",
                 action_items_count=blocking_count,
             )
 
@@ -59,11 +58,11 @@ class DeveloperEncouragementService:
             return DeveloperEncouragement(
                 headline="Opportunity to Strengthen Your Delivery Pipeline",
                 message=(
-                    f"Your workflow has solid momentum with {findings_count} advisory improvement opportunities. "
-                    "Addressing these security and quality gaps now will dramatically reduce tech debt and increase delivery velocity."
+                    f"No mandatory blockers remain. {findings_count} open {'finding' if findings_count == 1 else 'findings'} "
+                    "should be reviewed before release."
                 ),
                 status_level="needs_attention",
-                call_to_action="Review recommended architectural improvements and schedule non-blocking enhancements.",
+                call_to_action="Review the open findings and schedule the improvements that apply.",
                 action_items_count=findings_count,
             )
 
@@ -84,8 +83,8 @@ class DeveloperEncouragementService:
         return DeveloperEncouragement(
             headline="Strong Delivery Foundation",
             message=(
-                "Great work! The verification checks completed so far show a well-governed, resilient delivery workflow. "
-                "Keep maintaining your automated quality gates, security scans, and post-deployment monitoring as your codebase evolves."
+                "The completed checks found no open issues in this delivery workflow. "
+                "Keep the quality gates, security scans and post-deployment monitoring in place as the code evolves."
             ),
             status_level="healthy",
             call_to_action="Maintain automated compliance checks on every pull request.",

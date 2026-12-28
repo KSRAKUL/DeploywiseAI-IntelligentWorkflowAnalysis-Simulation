@@ -17,7 +17,6 @@ export const RiskScoreGauge: React.FC<RiskScoreGaugeProps> = ({
   policyVersion = "1.0.0",
   ruleSetVersion = "1.0.0",
 }) => {
-  // Delivery Assurance Score: 100/100 is Clean Pass (Aligned with Human Psychology)
   const assuranceScore = Math.max(0, 100 - score);
 
   let color = "var(--low)";
@@ -25,10 +24,10 @@ export const RiskScoreGauge: React.FC<RiskScoreGaugeProps> = ({
   if (isBlocked || verdict === "BLOCKED") {
     color = "var(--critical)";
     bg = "var(--critical-bg)";
-  } else if (assuranceScore < 50 || verdict === "HIGH_RISK") {
+  } else if (verdict === "HIGH_RISK") {
     color = "var(--high)";
     bg = "var(--high-bg)";
-  } else if (assuranceScore < 80 || verdict === "NEEDS_REVIEW") {
+  } else if (verdict !== "PASS") {
     color = "var(--medium)";
     bg = "var(--medium-bg)";
   }
@@ -50,29 +49,26 @@ export const RiskScoreGauge: React.FC<RiskScoreGaugeProps> = ({
       <div style={{ flex: 1 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
           <span style={{ fontSize: 18, fontWeight: 700, color: "var(--text-primary)" }}>
-            Delivery Assurance Score:
+            Assurance score
           </span>
           <StatusBadge type="verdict" value={verdict} />
         </div>
         <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.4 }}>
           {isBlocked ? (
             <span style={{ color: "var(--critical)", fontWeight: 600 }}>
-              Deployment is blocked by mandatory policy rules regardless of score (Risk points deducted: {score}).
+              Release is blocked by at least one mandatory finding, regardless of score.
             </span>
           ) : assuranceScore === 100 ? (
-            <span style={{ color: "var(--low)", fontWeight: 600 }}>
-              100/100 Perfect Health — All deterministic safety gates and policies satisfied for release. Clean pipeline.
-            </span>
-          ) : assuranceScore >= 80 ? (
-            <span>High delivery assurance ({assuranceScore}/100) — Minor operational checks failed ({score} risk deductions).</span>
-          ) : assuranceScore >= 50 ? (
-            <span>Review required — Non-critical governance or dependency checks failed ({score} risk deductions).</span>
+            <span style={{ color: "var(--low)", fontWeight: 600 }}>Every workflow rule is satisfied.</span>
+          ) : verdict === "PASS" ? (
+            <span>The release meets policy. Review the remaining findings.</span>
+          ) : verdict === "NEEDS_REVIEW" ? (
+            <span>No blockers, but the open findings need a review before release.</span>
           ) : (
-            <span>Elevated delivery risk detected ({score} risk deductions). Remediation recommended before release.</span>
+            <span>High delivery risk. Resolve the findings before release.</span>
           )}
         </p>
         <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 11, color: "var(--text-muted)" }}>
-          <span>Assurance Health: {assuranceScore}/100</span>
           <span>Risk Deductions: {score} pts</span>
           <span>Policy: v{policyVersion}</span>
           <span>Ruleset: v{ruleSetVersion}</span>

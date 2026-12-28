@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { AnalysisResult, Stage, StageType, WhatIfOperation, WhatIfResult, WorkflowDetail } from "../types";
+import { applyOperations, diffStages, remediateStages } from "../lib/remediation";
+import { AnalysisResult, Finding, Stage, StageType, WhatIfOperation, WhatIfResult, WorkflowDetail } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import { MermaidViewer } from "../components/MermaidViewer";
 import {
   Sparkles,
-  ArrowRight,
   TrendingUp,
   ShieldCheck,
   Plus,
@@ -16,11 +16,9 @@ import {
   Save,
   CheckCircle2,
   Wand2,
-  GitBranch,
   Layers,
   ArrowLeft,
   Columns,
-  Eye,
 } from "lucide-react";
 
 interface WhatIfViewProps {
@@ -45,7 +43,6 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
   const [newStageId, setNewStageId] = useState("");
   const [newStageName, setNewStageName] = useState("");
   const [newStageType, setNewStageType] = useState<StageType>("security_scan");
-  const [newStageOwner, setNewStageOwner] = useState("platform-team");
   const [newStageDependsOn, setNewStageDependsOn] = useState("");
 
   useEffect(() => {
@@ -75,213 +72,48 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
     }
   };
 
-  // Get active stages from workflow
-  const getActiveStages = (): Stage[] => {
-    if (!workflow?.versions?.length) return [];
-    return workflow.versions[0].payload?.stages || [];
-  };
+  const latestPayload = workflow?.versions?.[workflow.versions.length - 1]?.payload;
+  const activeStages: Stage[] = latestPayload?.stages ?? [];
 
-  // 1-Click Automated Safer Architecture Generator
+  // Plan every missing gate, then simulate the result
   const handleAutoRemediateAndSimulate = async () => {
     if (!workflowId) return;
-    const stages = getActiveStages();
-    if (stages.length === 0) {
+    if (activeStages.length === 0) {
       setError("Workflow has no stages to simulate.");
+      return;
+    }
+    setError(null);
+    setSuccessMessage(null);
+
+    const planned = diffStages(
+      activeStages,
+      remediateStages(activeStages, {
+        dependenciesChanged: latestPayload?.metadata?.dependencies_changed,
+      })
+    );
+    if (planned.length === 0) {
+      setOperations([]);
+      setSimResult(null);
+      setSuccessMessage("This workflow already satisfies every workflow rule. No changes are needed.");
       return;
     }
 
     try {
       setAutoRemediating(true);
-      setError(null);
-
-      const existingTypes = new Set(stages.map((s) => s.type));
-      const autoOps: WhatIfOperation[] = [];
-
-      // Find key nodes in current topology
-      const firstStage = stages.find((s) => s.depends_on.length === 0) || stages[0];
-      const prodStage = stages.find((s) => s.type === "deploy_production") || stages[stages.length - 1];
-
-      // 1. Missing tests check (R01 / R09)
-      if (!existingTypes.has("unit_test") && !existingTypes.has("integration_test")) {
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "automated_unit_tests",
-            name: "Automated Unit & Regression Tests",
-            type: "unit_test",
-            owner: "qa-team",
-            depends_on: [firstStage.id],
-          },
-        });
-      }
-
-      // Check for continue_on_failure in existing tests (R09)
-      for (const s of stages) {
-        if ((s.type === "unit_test" || s.type === "integration_test") && (s.continue_on_failure || s.skippable)) {
-          autoOps.push({
-            operation: "update_stage",
-            stage_id: s.id,
-            updates: { continue_on_failure: false, skippable: false },
-          });
-        }
-      }
-
-      // 2. Missing Security Scan (R02)
-      if (!existingTypes.has("security_scan")) {
-        const dep = autoOps.some((op) => op.stage?.id === "automated_unit_tests")
-          ? "automated_unit_tests"
-          : (stages.find((s) => s.type === "unit_test")?.id || firstStage.id);
-
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "static_security_scan",
-            name: "SAST & Container Vulnerability Scan",
-            type: "security_scan",
-            owner: "security-ops",
-            depends_on: [dep],
-          },
-        });
-      }
-
-      // 3. Missing Dependency Check (R08)
-      if (!existingTypes.has("dependency_check")) {
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "dependency_vulnerability_check",
-            name: "Snyk / Trivy Dependency Check",
-            type: "dependency_check",
-            owner: "sec-team",
-            depends_on: [firstStage.id],
-          },
-        });
-      }
-
-      // 4. Missing Staging Deploy & Validation (R10)
-      if (!existingTypes.has("staging_deploy")) {
-        const secDep = autoOps.some((op) => op.stage?.id === "static_security_scan")
-          ? "static_security_scan"
-          : firstStage.id;
-
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "staging_deploy",
-            name: "Deploy to Pre-Production Staging",
-            type: "staging_deploy",
-            owner: "ops-team",
-            depends_on: [secDep],
-          },
-        });
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "staging_validation",
-            name: "Staging Smoke & Contract Tests",
-            type: "staging_validation",
-            owner: "qa-team",
-            depends_on: ["staging_deploy"],
-          },
-        });
-      }
-
-      // 5. Missing Approval Gate (R03)
-      if (!existingTypes.has("approval")) {
-        const priorToApproval = autoOps.some((op) => op.stage?.id === "staging_validation")
-          ? "staging_validation"
-          : (autoOps.some((op) => op.stage?.id === "static_security_scan") ? "static_security_scan" : firstStage.id);
-
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "release_approval_gate",
-            name: "Production Governance Approval Gate",
-            type: "approval",
-            owner: "release-manager",
-            depends_on: [priorToApproval],
-          },
-        });
-      }
-
-      // 6. Missing Rollback Plan (R04)
-      if (!existingTypes.has("rollback_plan")) {
-        const priorToRollback = autoOps.some((op) => op.stage?.id === "release_approval_gate")
-          ? "release_approval_gate"
-          : firstStage.id;
-
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "canary_rollback_guard",
-            name: "Automated Canary Rollback Guard",
-            type: "rollback_plan",
-            owner: "sre-team",
-            depends_on: [priorToRollback],
-          },
-        });
-      }
-
-      // 7. Fix unowned production deploy (R05)
-      if (prodStage && (!prodStage.owner || prodStage.owner.trim() === "")) {
-        autoOps.push({
-          operation: "update_stage",
-          stage_id: prodStage.id,
-          updates: { owner: "platform-ops@company.com" },
-        });
-      }
-
-      // 8. Re-wire production deploy to depend on the last safety gate
-      if (prodStage) {
-        const lastGate = autoOps.some((op) => op.stage?.id === "canary_rollback_guard")
-          ? "canary_rollback_guard"
-          : (autoOps.some((op) => op.stage?.id === "release_approval_gate") ? "release_approval_gate" : null);
-
-        if (lastGate) {
-          autoOps.push({
-            operation: "update_stage",
-            stage_id: prodStage.id,
-            updates: { depends_on: [lastGate] },
-          });
-        }
-      }
-
-      // 9. Missing Monitoring Check (R07)
-      if (!existingTypes.has("monitoring_check") && prodStage) {
-        autoOps.push({
-          operation: "add_stage",
-          stage: {
-            id: "post_deploy_monitoring",
-            name: "Datadog / Prometheus Health Probe",
-            type: "monitoring_check",
-            owner: "sre-team",
-            depends_on: [prodStage.id],
-          },
-        });
-      }
-
-      // If pipeline is already 100% compliant, provide celebratory notice
-      if (autoOps.length === 0) {
-        setSuccessMessage("This workflow already satisfies 100/100 Delivery Assurance! All 10 governance safety gates (Tests, Security Scans, Staging, Approvals, Rollback, Monitoring) are active and clean.");
-        setAutoRemediating(false);
-        return;
-      }
-
-      setOperations(autoOps);
-
-      // Execute simulation immediately
-      const res = await api.simulateWhatIf(workflowId, autoOps);
+      setOperations(planned);
+      const res = await api.simulateWhatIf(workflowId, planned);
       setSimResult(res);
-
       if (res.graph_valid) {
-        const origAssurance = Math.max(0, 100 - res.original_analysis.score);
-        const propAssurance = Math.max(0, 100 - res.proposed_analysis.score);
-        setSuccessMessage(`Auto-remediation successful: ${autoOps.length} safety gates synthesized. Delivery Assurance elevated from ${origAssurance}/100 to ${propAssurance}/100 (+${propAssurance - origAssurance} pts)!`);
+        const from = 100 - res.original_analysis.score;
+        const to = 100 - res.proposed_analysis.score;
+        setSuccessMessage(
+          `Simulated ${planned.length} changes. Assurance score: ${from} to ${to} out of 100. Suggested owners are placeholders; confirm them before saving.`
+        );
       } else {
-        setError(`Simulation completed with graph notice: ${res.graph_errors?.join(", ") || "Topological constraint"}`);
+        setError(`The proposed graph is not valid: ${res.graph_errors?.join(", ")}`);
       }
     } catch (err: any) {
-      setError(`Auto-simulation notice: ${err.message}`);
+      setError(err.message);
     } finally {
       setAutoRemediating(false);
     }
@@ -290,17 +122,20 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
   const handleRunSimulation = async () => {
     if (!workflowId) return;
     if (operations.length === 0) {
-      setError("Please add at least one proposed operation or click '⚡ Auto-Remediate' above.");
+      setError("Add at least one operation, or use Auto-Remediate.");
       return;
     }
 
     try {
       setLoading(true);
       setError(null);
+      setSuccessMessage(null);
       const res = await api.simulateWhatIf(workflowId, operations);
       setSimResult(res);
-      if (!res.graph_valid && res.graph_errors?.length) {
-        setError(`Graph notice: ${res.graph_errors.join(", ")}`);
+      if (!res.graph_valid) {
+        setError(`The proposed graph is not valid: ${res.graph_errors?.join(", ")}`);
+      } else if (res.graph_errors?.length) {
+        setSuccessMessage(`Simulation finished. Note: ${res.graph_errors.join(", ")}`);
       }
     } catch (err: any) {
       setError(err.message);
@@ -309,60 +144,17 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
     }
   };
 
-  // Add individual quick safety preset
-  const handleAddPreset = (presetType: string) => {
-    const stages = getActiveStages();
-    const firstStageId = stages[0]?.id || "build";
-    const prodStage = stages.find(s => s.type === "deploy_production");
-
-    let op: WhatIfOperation;
-    if (presetType === "sec_scan") {
-      op = {
-        operation: "add_stage",
-        stage: {
-          id: "security_vulnerability_scan",
-          name: "Static & Container Security Scan",
-          type: "security_scan",
-          owner: "security@company.com",
-          depends_on: [firstStageId],
-        },
-      };
-    } else if (presetType === "approval") {
-      op = {
-        operation: "add_stage",
-        stage: {
-          id: "release_approval_gate",
-          name: "Release Governance Approval Gate",
-          type: "approval",
-          owner: "governance-lead@company.com",
-          depends_on: [firstStageId],
-        },
-      };
-    } else if (presetType === "rollback") {
-      op = {
-        operation: "add_stage",
-        stage: {
-          id: "canary_rollback_plan",
-          name: "Automated Canary Rollback Guard",
-          type: "rollback_plan",
-          owner: "sre@company.com",
-          depends_on: [firstStageId],
-        },
-      };
-    } else {
-      op = {
-        operation: "add_stage",
-        stage: {
-          id: "post_deploy_monitoring_probe",
-          name: "Post-Deployment Canary Health Probe",
-          type: "monitoring_check",
-          owner: "sre@company.com",
-          depends_on: [prodStage ? prodStage.id : firstStageId],
-        },
-      };
+  // Queue one gate, wired in front of production together with anything already queued
+  const handleAddPreset = (gate: "security_scan" | "approval" | "rollback_plan" | "monitoring_check") => {
+    const current = applyOperations(activeStages, operations);
+    const planned = remediateStages(current, { only: [gate] });
+    if (diffStages(current, planned).length === 0) {
+      setError("That gate already protects production, or this workflow has no production stage.");
+      return;
     }
-
-    setOperations([...operations, op]);
+    setError(null);
+    setSimResult(null);
+    setOperations(diffStages(activeStages, planned));
   };
 
   const handleAddCustomOperation = () => {
@@ -378,7 +170,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
           id: cleanId,
           name: newStageName.trim(),
           type: newStageType,
-          owner: newStageOwner.trim() || "platform-team",
+          owner: "platform-team",
           depends_on: newStageDependsOn ? newStageDependsOn.split(",").map((s) => s.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "_")) : [],
         },
       };
@@ -405,6 +197,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
 
   const handleRemoveOperation = (index: number) => {
     setOperations(operations.filter((_, i) => i !== index));
+    setSimResult(null);
   };
 
   const handleClearAll = () => {
@@ -414,50 +207,20 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
     setSuccessMessage(null);
   };
 
-  // Commit Simulated Safer Architecture as a New Workflow
-  const handleCommitSaferWorkflow = async () => {
-    if (!workflow || !simResult) return;
+  // Save the simulated pipeline as a new workflow; the original stays unchanged
+  const handleSaveProposed = async () => {
+    if (!workflow || !simResult?.proposed_workflow) return;
     try {
       setSavingAsNew(true);
       setError(null);
-
-      // Construct remediated workflow stages
-      const baseStages = getActiveStages();
-      let stagesMap = new Map<string, Stage>(baseStages.map(s => [s.id, { ...s }]));
-
-      for (const op of operations) {
-        if (op.operation === "add_stage" && op.stage) {
-          stagesMap.set(op.stage.id, op.stage);
-        } else if (op.operation === "remove_stage" && op.stage_id) {
-          stagesMap.delete(op.stage_id);
-        } else if (op.operation === "update_stage" && op.stage_id && stagesMap.has(op.stage_id)) {
-          const existing = stagesMap.get(op.stage_id)!;
-          stagesMap.set(op.stage_id, { ...existing, ...(op.updates || {}) });
-        }
-      }
-
-      const remediatedStages = Array.from(stagesMap.values());
-      const newName = `${workflow.name} (Future Delivery Pipeline - Hardened)`;
-
-      const newWf = await api.createWorkflow({
-        name: newName,
-        schema_version: "1.0",
-        environment: workflow.environment as any,
-        change_type: "standard" as any,
-        metadata: {
-          blast_radius: "low" as any,
-          dependencies_changed: false,
-        },
-        stages: remediatedStages,
+      const created = await api.createWorkflow({
+        ...simResult.proposed_workflow,
+        name: `${workflow.name.slice(0, 180)} (Remediated)`,
       });
-
-      await api.analyzeWorkflow(newWf.workflow_id);
-      setSuccessMessage("Future delivery architecture successfully committed as new workflow! Redirecting...");
-      setTimeout(() => {
-        onNavigate("analysis", newWf.workflow_id);
-      }, 1200);
+      await api.analyzeWorkflow(created.workflow_id);
+      onNavigate("analysis", created.workflow_id);
     } catch (err: any) {
-      setError(`Failed to save remediated workflow: ${err.message}`);
+      setError(`Failed to save the workflow: ${err.message}`);
     } finally {
       setSavingAsNew(false);
     }
@@ -477,14 +240,32 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
     );
   }
 
-  // Calculate human-psychology scores (100/100 is Clean/Passing)
-  const baselineAssurance = simResult
-    ? Math.max(0, 100 - simResult.original_analysis.score)
-    : (latestAnalysis ? Math.max(0, 100 - latestAnalysis.score) : 100);
-  const futureAssurance = simResult
-    ? Math.max(0, 100 - simResult.proposed_analysis.score)
-    : 100;
+  const baselineAssurance = 100 - (simResult?.original_analysis.score ?? latestAnalysis?.score ?? 0);
+  const futureAssurance = simResult ? 100 - simResult.proposed_analysis.score : 0;
   const assuranceGain = futureAssurance - baselineAssurance;
+  const futurePasses = simResult?.proposed_analysis.verdict === "PASS";
+  const gainColor = assuranceGain >= 0 ? "var(--low)" : "var(--critical)";
+
+  const openFindings = [...(simResult?.still_present_findings ?? []), ...(simResult?.new_findings ?? [])];
+
+  const findingById = new Map<string, Finding>(
+    [...(simResult?.original_analysis.findings ?? []), ...(simResult?.proposed_analysis.findings ?? [])].map(
+      (f) => [f.finding_id, f]
+    )
+  );
+  const renderFindings = (ids: string[]) => (
+    <ul style={{ fontSize: 12, paddingLeft: 18, color: "var(--text-primary)", margin: 0 }}>
+      {ids.map((id) => {
+        const finding = findingById.get(id);
+        return (
+          <li key={id} style={{ marginBottom: 4 }}>
+            <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{finding?.rule_id}</span>{" "}
+            {finding?.title ?? id}
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -499,11 +280,11 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
             <ArrowLeft size={13} /> Back to Analysis
           </button>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <h1 className="page-title">What-If Risk Simulation Console</h1>
+            <h1 className="page-title">What-If Simulation</h1>
             {workflow && <span className="badge">{workflow.name}</span>}
           </div>
           <p className="page-description">
-            Simulate delivery pipeline architectures, project future safety states, and eliminate deployment blockers before committing changes.
+            Test pipeline changes in memory and compare the result with the current workflow before saving anything.
           </p>
         </div>
 
@@ -511,7 +292,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
           <button
             className="btn btn-secondary"
             onClick={handleClearAll}
-            disabled={operations.length === 0}
+            disabled={operations.length === 0 && !simResult}
           >
             <RotateCcw size={15} /> Reset
           </button>
@@ -521,7 +302,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
             disabled={autoRemediating || loading}
             style={{ background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 2px 8px rgba(37,99,235,0.3)" }}
           >
-            <Sparkles size={16} /> {autoRemediating ? "Synthesizing Future Pipeline..." : "⚡ Auto-Remediate & Simulate Future Pipeline"}
+            <Sparkles size={16} /> {autoRemediating ? "Simulating..." : "Auto-Remediate and Simulate"}
           </button>
         </div>
       </div>
@@ -580,18 +361,18 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
               <Wand2 size={17} color="var(--accent)" />
               <span style={{ fontWeight: 700, fontSize: 14 }}>
-                Automated Future Pipeline Synthesis
+                Automatic Remediation
               </span>
             </div>
             <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-              One click evaluates all active violations in this pipeline and automatically generates the exact safety gates (Tests, SAST Scans, Staging, Approvals, Rollback, Monitoring) required to achieve a 100/100 Assurance Score.
+              Adds the missing gates in front of production, assigns placeholder owners and makes tests mandatory, then scores the result. Scanner findings in source code still have to be fixed in the code.
             </div>
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => handleAddPreset("sec_scan")}
+              onClick={() => handleAddPreset("security_scan")}
               title="Adds security vulnerability scanning stage"
             >
               + Security Scan
@@ -605,14 +386,14 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
             </button>
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => handleAddPreset("rollback")}
+              onClick={() => handleAddPreset("rollback_plan")}
               title="Adds automated canary rollback guard"
             >
               + Rollback Plan
             </button>
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => handleAddPreset("monitoring")}
+              onClick={() => handleAddPreset("monitoring_check")}
               title="Adds post-deploy health check probe"
             >
               + Health Probe
@@ -629,32 +410,32 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                 <CheckCircle size={20} color="var(--low)" />
                 <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
-                  Architecture Impact Comparison (Existing vs Future State)
+                  Existing and Proposed Pipeline
                 </h2>
               </div>
               <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
-                Human-psychology quality scoring: 100/100 is Clean Pass. Comparing current baseline against projected future delivery architecture.
+                Assurance score out of 100. Higher is better.
               </p>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <button
                 className="btn btn-primary"
-                onClick={handleCommitSaferWorkflow}
-                disabled={savingAsNew}
+                onClick={handleSaveProposed}
+                disabled={savingAsNew || !simResult.graph_valid}
                 style={{ background: "var(--low)", borderColor: "var(--low)" }}
               >
-                <Save size={15} /> {savingAsNew ? "Committing..." : "Apply & Commit Future Pipeline as Active Version"}
+                <Save size={15} /> {savingAsNew ? "Saving..." : "Save as New Workflow"}
               </button>
             </div>
           </div>
 
-          {/* Metric Comparison Cards: Human Psychology (100/100 = Clean Pass) */}
+          {/* Metric comparison */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 24 }}>
             {/* Existing Baseline */}
             <div style={{ padding: 16, background: "var(--bg-app)", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 6 }}>
-                EXISTING PIPELINE ASSURANCE
+                EXISTING PIPELINE
               </div>
               <div style={{ fontSize: 28, fontWeight: 800, color: "var(--text-primary)" }}>
                 {baselineAssurance} / 100
@@ -667,18 +448,18 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
               </div>
             </div>
 
-            {/* Future Pipeline (Projected Target) */}
-            <div style={{ padding: 16, background: "var(--low-bg)", borderRadius: "var(--radius-sm)", border: "1px solid var(--low-border)" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--low)", marginBottom: 6 }}>
-                FUTURE PIPELINE ASSURANCE
+            {/* Proposed */}
+            <div style={{ padding: 16, background: futurePasses ? "var(--low-bg)" : "var(--bg-app)", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 6 }}>
+                PROPOSED PIPELINE
               </div>
-              <div style={{ fontSize: 28, fontWeight: 800, color: "var(--low)" }}>
+              <div style={{ fontSize: 28, fontWeight: 800, color: futurePasses ? "var(--low)" : "var(--text-primary)" }}>
                 {futureAssurance} / 100
               </div>
               <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8 }}>
                 <StatusBadge type="verdict" value={simResult.proposed_analysis.verdict} />
-                <span style={{ fontSize: 11, color: "var(--low)", fontWeight: 600 }}>
-                  {futureAssurance === 100 ? "100% Clean Pass" : "Hardened"}
+                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  ({simResult.proposed_analysis.score} risk deductions)
                 </span>
               </div>
             </div>
@@ -686,21 +467,23 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
             {/* Quality Gain */}
             <div style={{ padding: 16, background: "var(--bg-app)", borderRadius: "var(--radius-sm)" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 6 }}>
-                DELIVERY ASSURANCE GAIN
+                CHANGE
               </div>
               <div
                 style={{
                   fontSize: 28,
                   fontWeight: 800,
-                  color: assuranceGain >= 0 ? "var(--low)" : "var(--critical)",
+                  color: gainColor,
                 }}
               >
-                +{assuranceGain} pts
+                {assuranceGain >= 0 ? "+" : ""}{assuranceGain} pts
               </div>
               <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, display: "flex", alignItems: "center", gap: 4 }}>
-                <TrendingUp size={14} color="var(--low)" />
-                <span style={{ color: "var(--low)", fontWeight: 600 }}>
-                  {simResult.verdict_change ? "Verdict upgraded to PASS!" : "Risk completely mitigated"}
+                <TrendingUp size={14} color={gainColor} />
+                <span>
+                  {simResult.verdict_change
+                    ? `Verdict changes to ${simResult.proposed_analysis.verdict.replace("_", " ").toLowerCase()}`
+                    : "Verdict unchanged"}
                 </span>
               </div>
             </div>
@@ -716,25 +499,25 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
                     className={`btn ${diagramMode === "future" ? "btn-primary" : "btn-secondary"} btn-sm`}
                     onClick={() => setDiagramMode("future")}
                   >
-                    <ShieldCheck size={14} /> Future Delivery Pipeline (Proposed Next State)
+                    <ShieldCheck size={14} /> Proposed
                   </button>
                   <button
                     type="button"
                     className={`btn ${diagramMode === "existing" ? "btn-primary" : "btn-secondary"} btn-sm`}
                     onClick={() => setDiagramMode("existing")}
                   >
-                    <Layers size={14} /> Existing Delivery Pipeline (Current State)
+                    <Layers size={14} /> Existing
                   </button>
                   <button
                     type="button"
                     className={`btn ${diagramMode === "side_by_side" ? "btn-primary" : "btn-secondary"} btn-sm`}
                     onClick={() => setDiagramMode("side_by_side")}
                   >
-                    <Columns size={14} /> Side-by-Side Dual View
+                    <Columns size={14} /> Side by Side
                   </button>
                 </div>
                 <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                  In-memory topological projection • Zero database mutation
+                  Simulated in memory. The saved workflow is unchanged.
                 </span>
               </div>
 
@@ -742,7 +525,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
               {diagramMode === "future" && simResult.proposed_diagram && (
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-                    <strong>Future Delivery Pipeline:</strong> Incorporates automated safety gates, SAST scans, release approvals, rollback guards, and telemetry health probes (highlighted in blue):
+                    <strong>Proposed pipeline.</strong> New stages are shown in blue.
                   </div>
                   <MermaidViewer
                     id="whatif-future-delivery"
@@ -755,7 +538,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
               {diagramMode === "existing" && simResult.original_diagram && (
                 <div>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-                    <strong>Existing Delivery Pipeline:</strong> Current operational topology as observed with active risk finding hotspots highlighted in red:
+                    <strong>Existing pipeline.</strong> Stages with findings are shown in red.
                   </div>
                   <MermaidViewer
                     id="whatif-existing-delivery"
@@ -764,12 +547,12 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
                 </div>
               )}
 
-              {/* View 3: Side-by-Side Dual View */}
+              {/* View 3: Side by Side */}
               {diagramMode === "side_by_side" && (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 700, color: "var(--critical)", marginBottom: 6 }}>
-                      🔴 Existing Delivery Pipeline (Current)
+                      Existing pipeline
                     </div>
                     {simResult.original_diagram ? (
                       <MermaidViewer
@@ -783,7 +566,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
 
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 700, color: "var(--low)", marginBottom: 6 }}>
-                      🟢 Future Delivery Pipeline (Proposed Target)
+                      Proposed pipeline
                     </div>
                     {simResult.proposed_diagram ? (
                       <MermaidViewer
@@ -803,37 +586,25 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
             <div style={{ padding: 14, background: "#F0FDF4", borderRadius: "var(--radius-sm)", border: "1px solid #BBF7D0" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13, color: "var(--low)", marginBottom: 8 }}>
-                <CheckCircle size={16} /> Cleared Blockers & Violations in Future Pipeline ({simResult.resolved_findings.length})
+                <CheckCircle size={16} /> Resolved Findings ({simResult.resolved_findings.length})
               </div>
               {simResult.resolved_findings.length === 0 ? (
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>None cleared yet</div>
+                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>None resolved</div>
               ) : (
-                <ul style={{ fontSize: 12, paddingLeft: 18, color: "var(--text-primary)", margin: 0 }}>
-                  {simResult.resolved_findings.map((fid, i) => (
-                    <li key={i} style={{ marginBottom: 4 }}>
-                      Rule violation cleared: <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{fid}</span>
-                    </li>
-                  ))}
-                </ul>
+                renderFindings(simResult.resolved_findings)
               )}
             </div>
 
             <div style={{ padding: 14, background: "#FEFCE8", borderRadius: "var(--radius-sm)", border: "1px solid #FEF08A" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13, color: "var(--medium)", marginBottom: 8 }}>
-                <AlertCircle size={16} /> Remaining Violations ({simResult.still_present_findings.length})
+                <AlertCircle size={16} /> Open Findings ({openFindings.length})
               </div>
-              {simResult.still_present_findings.length === 0 ? (
+              {openFindings.length === 0 ? (
                 <div style={{ fontSize: 12, color: "var(--low)", fontWeight: 600 }}>
-                  All blocking violations eliminated! Future pipeline is 100% clean.
+                  No findings remain in the proposed pipeline.
                 </div>
               ) : (
-                <ul style={{ fontSize: 12, paddingLeft: 18, color: "var(--text-primary)", margin: 0 }}>
-                  {simResult.still_present_findings.map((fid, i) => (
-                    <li key={i} style={{ marginBottom: 4 }}>
-                      Pending violation: <span style={{ fontFamily: "monospace" }}>{fid}</span>
-                    </li>
-                  ))}
-                </ul>
+                renderFindings(openFindings)
               )}
             </div>
           </div>
@@ -846,20 +617,20 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
             <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>
-              Speculative Future Pipeline Operations ({operations.length})
+              Queued Operations ({operations.length})
             </h3>
             <button
               className="btn btn-primary btn-sm"
               onClick={handleRunSimulation}
               disabled={loading || operations.length === 0}
             >
-              <Sparkles size={14} /> {loading ? "Simulating..." : "Execute Simulation"}
+              <Sparkles size={14} /> {loading ? "Simulating..." : "Run Simulation"}
             </button>
           </div>
 
           {operations.length === 0 ? (
             <div style={{ padding: 36, textAlign: "center", color: "var(--text-muted)" }}>
-              No operations queued. Click the <strong>"⚡ Auto-Remediate"</strong> button above to automatically compose the Future Delivery Pipeline.
+              No operations queued. Use Auto-Remediate, a gate button, or the form.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: 360, overflowY: "auto" }}>
@@ -919,7 +690,7 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
         {/* Custom Operation Creator (Secondary) */}
         <div className="card">
           <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 12 }}>
-            Add Custom Future Stage (Optional)
+            Add or Remove a Stage
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div>
@@ -931,8 +702,8 @@ export const WhatIfView: React.FC<WhatIfViewProps> = ({ workflowId, onNavigate }
                 onChange={(e) => setNewOpType(e.target.value as any)}
                 style={{ width: "100%", padding: "6px 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", fontSize: 12 }}
               >
-                <option value="add_stage">Add New Stage Node</option>
-                <option value="remove_stage">Remove Existing Stage Node</option>
+                <option value="add_stage">Add stage</option>
+                <option value="remove_stage">Remove stage</option>
               </select>
             </div>
 

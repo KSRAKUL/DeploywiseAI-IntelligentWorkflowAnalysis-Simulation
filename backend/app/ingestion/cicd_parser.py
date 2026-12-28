@@ -4,8 +4,9 @@ Converts GitHub Actions YAML, GitLab CI, and deployment manifests into normalize
 """
 from __future__ import annotations
 
+import json
 import re
-from typing import Any
+
 import yaml
 
 from app.core.schemas import (
@@ -16,7 +17,6 @@ from app.core.schemas import (
     StageType,
     WorkflowInput,
     WorkflowMetadata,
-    STAGE_ID_PATTERN,
 )
 
 _SANITIZE_RE = re.compile(r"[^a-z0-9_-]")
@@ -29,6 +29,51 @@ def _sanitize_stage_id(raw_id: str) -> str:
     if not cleaned:
         cleaned = "stage"
     return cleaned[:40]
+
+
+# Checked in order: the first matching group wins, so specific controls precede generic verbs.
+_STAGE_KEYWORDS: list[tuple[StageType, str]] = [
+    (StageType.DEPENDENCY_CHECK, r"dependency|dependencies|dependabot|osv|(npm|pip|yarn|pnpm)[ -]audit"),
+    (StageType.SECRETS_SCAN, r"secrets?[ _-]?scan|gitleaks|trufflehog|gitguardian"),
+    (StageType.SECURITY_SCAN, r"security|semgrep|trivy|snyk|bandit|codeql|sast|audit"),
+    (StageType.APPROVAL, r"approvals?|approve|gate|promote|manual|sign-?off"),
+    (StageType.ROLLBACK_PLAN, r"rollback|revert"),
+    (StageType.STAGING_VALIDATION, r"(staging|pre-?prod)\W+(\w+\W+)?(validat\w*|verif\w*|smoke|tests?|e2e)"),
+    (StageType.STAGING_VALIDATION, r"(validat\w*|verif\w*|smoke|tests?|e2e)\W+(\w+\W+)?(staging|pre-?prod)"),
+    (StageType.STAGING_DEPLOY, r"staging|pre-?prod"),
+    (StageType.MONITORING_CHECK, r"monitor(ing)?|health([ _-]?check)?|probe|smoke"),
+    (StageType.INTEGRATION_TEST, r"integration|e2e|cypress|playwright"),
+    (StageType.UNIT_TEST, r"tests?|unit|pytest|jest|vitest|junit"),
+    (StageType.DEPLOY_PRODUCTION, r"deploy(ment)?|release|prod(uction)?|publish|rollout"),
+    (StageType.BUILD, r"build|compile|package|docker|bundle"),
+]
+_STAGE_PATTERNS = [
+    (stage_type, re.compile(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])"))
+    for stage_type, pattern in _STAGE_KEYWORDS
+]
+
+
+def _match_stage_type(text: str) -> StageType | None:
+    normalized = text.lower().replace("_", " ")
+    for stage_type, pattern in _STAGE_PATTERNS:
+        if pattern.search(normalized):
+            return stage_type
+    return None
+
+
+def _classify_stage(identity: str, commands: str, environment: str = "") -> StageType:
+    """
+    Classify a job from its name first and its commands only as a fallback.
+
+    A job called "deploy" that also runs a health check is still a deployment; matching
+    all text at once would hide it from the production rules.
+    """
+    by_name = _match_stage_type(identity)
+    if by_name is not None:
+        return by_name
+    if re.search(r"\bprod(uction)?\b", environment.lower()):
+        return StageType.DEPLOY_PRODUCTION
+    return _match_stage_type(f"{environment} {commands}") or StageType.CUSTOM
 
 
 def parse_github_actions_yaml(content: str, workflow_name: str | None = None) -> WorkflowInput:
@@ -51,8 +96,8 @@ def parse_github_actions_yaml(content: str, workflow_name: str | None = None) ->
     id_map: dict[str, str] = {}
     used_ids: set[str] = set()
 
-    for raw_id in jobs.keys():
-        cand = _sanitize_stage_id(raw_id)
+    for raw_id in jobs:
+        cand = _sanitize_stage_id(str(raw_id))
         suffix = 1
         final_id = cand
         while final_id in used_ids:
@@ -81,7 +126,8 @@ def parse_github_actions_yaml(content: str, workflow_name: str | None = None) ->
         depends_on = [id_map[n] for n in raw_needs if n in id_map]
 
         # Inspect steps and environment to classify StageType
-        env_field = str(job_data.get("environment") or "").lower()
+        env_value = job_data.get("environment") or ""
+        env_field = str(env_value.get("name", "") if isinstance(env_value, dict) else env_value)
         steps = job_data.get("steps") or []
         step_text = ""
         has_continue_on_error = bool(job_data.get("continue-on-error", False))
@@ -93,33 +139,8 @@ def parse_github_actions_yaml(content: str, workflow_name: str | None = None) ->
                         has_continue_on_error = True
                     step_text += f" {step.get('name', '')} {step.get('uses', '')} {step.get('run', '')}".lower()
 
-        full_context = f"{job_name.lower()} {raw_job_id.lower()} {env_field} {step_text}"
-
-        # Classification heuristic
-        stage_type = StageType.CUSTOM
-        if any(w in full_context for w in ["security", "semgrep", "trivy", "snyk", "bandit", "codeql", "gitleaks", "audit"]):
-            stage_type = StageType.SECURITY_SCAN
-        elif any(w in full_context for w in ["secret", "credential"]):
-            stage_type = StageType.SECRETS_SCAN
-        elif any(w in full_context for w in ["dependency", "osv", "dependabot", "npm audit"]):
-            stage_type = StageType.DEPENDENCY_CHECK
-        elif any(w in full_context for w in ["approval", "gate", "promote", "manual"]):
-            stage_type = StageType.APPROVAL
-        elif any(w in full_context for w in ["rollback", "revert"]):
-            stage_type = StageType.ROLLBACK_PLAN
-        elif any(w in full_context for w in ["monitor", "health", "ping", "smoke"]):
-            stage_type = StageType.MONITORING_CHECK
-        elif any(w in full_context for w in ["unit_test", "pytest", "unit", "jest"]):
-            stage_type = StageType.UNIT_TEST
-        elif any(w in full_context for w in ["integration", "e2e", "cypress", "playwright"]):
-            stage_type = StageType.INTEGRATION_TEST
-        elif any(w in full_context for w in ["staging"]):
-            stage_type = StageType.STAGING_DEPLOY
-        elif any(w in full_context for w in ["deploy", "release", "prod", "publish"]):
-            stage_type = StageType.DEPLOY_PRODUCTION
-            has_prod = True
-        elif any(w in full_context for w in ["build", "compile", "package", "docker"]):
-            stage_type = StageType.BUILD
+        stage_type = _classify_stage(f"{job_name} {raw_job_id}", step_text, env_field)
+        has_prod = has_prod or stage_type == StageType.DEPLOY_PRODUCTION
 
         stages.append(
             Stage(
@@ -149,6 +170,11 @@ def parse_github_actions_yaml(content: str, workflow_name: str | None = None) ->
     )
 
 
+_GITLAB_RESERVED_KEYS = {
+    "default", "image", "services", "variables", "cache", "include", "workflow", "spec", "stages",
+}
+
+
 def parse_gitlab_ci_yaml(content: str, workflow_name: str | None = None) -> WorkflowInput:
     """Parse a GitLab CI YAML file into a Deploywise WorkflowInput."""
     try:
@@ -160,15 +186,19 @@ def parse_gitlab_ci_yaml(content: str, workflow_name: str | None = None) -> Work
         raise ValueError("GitLab CI YAML must define a root dictionary.")
 
     wf_name = workflow_name or "GitLab CI Workflow"
-    job_entries = {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith(".")}
+    job_entries = {
+        str(k): v
+        for k, v in data.items()
+        if isinstance(v, dict) and not str(k).startswith(".") and k not in _GITLAB_RESERVED_KEYS
+    }
 
     if not job_entries:
         raise ValueError("No jobs found in GitLab CI configuration.")
 
     id_map: dict[str, str] = {}
     used_ids: set[str] = set()
-    for raw_id in job_entries.keys():
-        cand = _sanitize_stage_id(raw_id)
+    for raw_id in job_entries:
+        cand = _sanitize_stage_id(str(raw_id))
         suffix = 1
         final_id = cand
         while final_id in used_ids:
@@ -180,30 +210,42 @@ def parse_gitlab_ci_yaml(content: str, workflow_name: str | None = None) -> Work
     stages: list[Stage] = []
     has_prod = False
 
+    # Without "needs", a GitLab job waits for every job of the nearest earlier stage
+    declared = data.get("stages")
+    stage_order = (
+        [str(x) for x in declared]
+        if isinstance(declared, list)
+        else [".pre", "build", "test", "deploy", ".post"]
+    )
+    jobs_by_stage: dict[str, list[str]] = {}
+    for raw_id, job_data in job_entries.items():
+        jobs_by_stage.setdefault(str(job_data.get("stage", "test")), []).append(raw_id)
+
+    def previous_stage_jobs(stage_name: str) -> list[str]:
+        if stage_name not in stage_order:
+            return []
+        for earlier in reversed(stage_order[: stage_order.index(stage_name)]):
+            if jobs_by_stage.get(earlier):
+                return jobs_by_stage[earlier]
+        return []
+
     for raw_id, job_data in job_entries.items():
         stage_id = id_map[raw_id]
-        stage_category = str(job_data.get("stage", "custom")).lower()
-        script = " ".join(job_data.get("script", [])) if isinstance(job_data.get("script"), list) else str(job_data.get("script", ""))
-        full_text = f"{raw_id} {stage_category} {script}".lower()
+        stage_name = str(job_data.get("stage", "test"))
+        raw_script = job_data.get("script", "")
+        script = " ".join(map(str, raw_script)) if isinstance(raw_script, list) else str(raw_script)
+        env_value = job_data.get("environment") or ""
+        env_field = str(env_value.get("name", "") if isinstance(env_value, dict) else env_value)
 
-        stage_type = StageType.CUSTOM
-        if "test" in full_text:
-            stage_type = StageType.UNIT_TEST
-        elif any(w in full_text for w in ["security", "semgrep", "snyk", "trivy"]):
-            stage_type = StageType.SECURITY_SCAN
-        elif "deploy" in full_text or "production" in full_text:
-            stage_type = StageType.DEPLOY_PRODUCTION
-            has_prod = True
-        elif "build" in full_text:
-            stage_type = StageType.BUILD
+        stage_type = _match_stage_type(raw_id) or _classify_stage(stage_name, script, env_field)
+        has_prod = has_prod or stage_type == StageType.DEPLOY_PRODUCTION
 
-        needs = job_data.get("needs", [])
-        dep_ids: list[str] = []
+        needs = job_data.get("needs")
         if isinstance(needs, list):
-            for n in needs:
-                target = n.get("job") if isinstance(n, dict) else n
-                if target in id_map:
-                    dep_ids.append(id_map[target])
+            targets = [str(n.get("job") if isinstance(n, dict) else n) for n in needs]
+        else:
+            targets = previous_stage_jobs(stage_name)
+        dep_ids = [id_map[t] for t in targets if t in id_map]
 
         stages.append(
             Stage(
@@ -229,15 +271,27 @@ def parse_gitlab_ci_yaml(content: str, workflow_name: str | None = None) -> Work
     )
 
 
+def _looks_like_gitlab(content: str) -> bool:
+    """GitLab jobs sit at the top level with a script; GitHub Actions nests them under "jobs"."""
+    try:
+        data = yaml.safe_load(content)
+    except yaml.YAMLError:
+        return False
+    return (
+        isinstance(data, dict)
+        and "jobs" not in data
+        and any(isinstance(v, dict) and "script" in v for v in data.values())
+    )
+
+
 def parse_cicd_content(content: str, filename_hint: str = "workflow.yml") -> WorkflowInput:
     """Auto-detect format and parse into Deploywise WorkflowInput."""
     lower_hint = filename_hint.lower()
     if lower_hint.endswith(".json"):
-        import json
         data = json.loads(content)
         return WorkflowInput.model_validate(data)
 
-    if ".gitlab-ci" in lower_hint:
+    if ".gitlab-ci" in lower_hint or _looks_like_gitlab(content):
         return parse_gitlab_ci_yaml(content)
 
     return parse_github_actions_yaml(content)

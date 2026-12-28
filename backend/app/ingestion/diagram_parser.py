@@ -8,10 +8,12 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
+
+import httpx
 
 from app.config import settings
 from app.core.schemas import (
@@ -23,6 +25,8 @@ from app.core.schemas import (
     WorkflowInput,
     WorkflowMetadata,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class DiagramWorkflowParser:
@@ -64,13 +68,13 @@ class DiagramWorkflowParser:
         if is_pdf:
             extracted_text = self._extract_text_from_pdf(file_bytes)
             observed_facts.append(f"Extracted {len(extracted_text)} characters of text from PDF document.")
-            stages = self._extract_stages_from_text(extracted_text, filename)
+            stages = self._extract_stages_from_text(extracted_text)
 
         # 2. Parse SVG diagrams
         elif is_svg:
             extracted_text = self._extract_text_from_svg(file_bytes)
-            observed_facts.append(f"Extracted {len(extracted_text)} text elements from vector SVG diagram.")
-            stages = self._extract_stages_from_text(extracted_text, filename)
+            observed_facts.append(f"Extracted {len(extracted_text.splitlines())} text elements from vector SVG diagram.")
+            stages = self._extract_stages_from_text(extracted_text)
 
         # 3. Parse raster images (PNG, JPEG, WEBP)
         else:
@@ -79,21 +83,29 @@ class DiagramWorkflowParser:
                     stages = self._extract_via_gemini_vision(file_bytes, filename)
                     if stages:
                         observed_facts.append(f"Identified {len(stages)} distinct pipeline stages via multimodal visual AI.")
-                except Exception as exc:
-                    inferred_relationships.append(f"Visual AI endpoint ping failed ({exc}); applied deterministic topology heuristics.")
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    logger.warning("Gemini vision request failed: %s", type(exc).__name__)
+                    inferred_relationships.append(
+                        "The visual AI provider could not read this image; an assumed baseline was used."
+                    )
 
-            if not stages:
-                # Heuristic stage extraction from filename and generic topology
-                stages = self._generate_heuristic_stages(filename)
-                inferred_relationships.append("Stages inferred from sequential software delivery baseline (Build → Test → Scan → Deploy).")
-
-        # Compile observed stage facts
-        for s in stages:
-            observed_facts.append(f"Observed Stage: '{s.name}' [ID: {s.id}, Type: {s.type.value}]")
-            if s.depends_on:
-                observed_facts.append(f"Dependency Link: '{s.id}' requires completion of {s.depends_on}")
-            else:
-                observed_facts.append(f"Root Stage: '{s.id}' starts with zero upstream dependencies")
+        # Nothing could be read from the artifact: say so instead of presenting guesses as facts
+        if not stages:
+            stages = self._generate_heuristic_stages()
+            inferred_relationships.append(
+                "No pipeline stages could be read from this file. The stages shown are an assumed "
+                "Build, Test, Scan, Deploy baseline, not content observed in the diagram."
+            )
+            for s in stages:
+                inferred_relationships.append(f"Assumed stage: '{s.name}' [{s.type.value}]")
+        else:
+            for s in stages:
+                observed_facts.append(f"Observed Stage: '{s.name}' [ID: {s.id}, Type: {s.type.value}]")
+            if is_pdf or is_svg:
+                inferred_relationships.append(
+                    "Stage order is inferred from typical delivery sequence; text extraction does "
+                    "not read the arrows of a diagram."
+                )
 
         workflow = self._build_workflow(stages, filename)
         return workflow, observed_facts, inferred_relationships, unknown_details, evidence_boundaries
@@ -133,7 +145,7 @@ class DiagramWorkflowParser:
         except Exception:
             return ""
 
-    def _extract_stages_from_text(self, text: str, filename: str) -> list[Stage]:
+    def _extract_stages_from_text(self, text: str) -> list[Stage]:
         """Identifies workflow stages from extracted document or SVG text using keyword heuristics."""
         stages: list[Stage] = []
         lower = text.lower()
@@ -166,16 +178,14 @@ class DiagramWorkflowParser:
                 )
                 prev_id = stage_id
 
-        # If too few stages detected from text, fallback to standard candidates
+        # One keyword is not enough evidence of a pipeline
         if len(stages) < 2:
-            return self._generate_heuristic_stages(filename)
+            return []
 
         return stages
 
     def _extract_via_gemini_vision(self, file_bytes: bytes, filename: str) -> list[Stage]:
         """Calls Gemini Vision API for multimodal diagram comprehension."""
-        import httpx
-
         b64_data = base64.b64encode(file_bytes).decode("utf-8")
         mime = "image/png"
         if filename.lower().endswith((".jpg", ".jpeg")):
@@ -190,7 +200,7 @@ class DiagramWorkflowParser:
             '{"stages": [{"id": "...", "name": "...", "type": "unit_test|security_scan|approval|staging_deploy|deploy_production|build|rollback_plan|monitoring_check|custom", "depends_on": ["..."]}]}'
         )
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
         payload = {
             "contents": [
                 {
@@ -209,7 +219,10 @@ class DiagramWorkflowParser:
         }
 
         with httpx.Client(timeout=30) as client:
-            resp = client.post(url, json=payload)
+            resp = client.post(
+                url, json=payload, headers={"x-goog-api-key": settings.gemini_api_key or ""}
+            )
+            resp.raise_for_status()
             if resp.status_code == 200:
                 data = resp.json()
                 text = (
@@ -237,7 +250,7 @@ class DiagramWorkflowParser:
                 return result_stages
         return []
 
-    def _generate_heuristic_stages(self, filename: str) -> list[Stage]:
+    def _generate_heuristic_stages(self) -> list[Stage]:
         """Provides a safe candidate workflow when visual or text parsing is limited."""
         return [
             Stage(

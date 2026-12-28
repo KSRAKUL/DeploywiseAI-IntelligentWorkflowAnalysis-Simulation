@@ -263,13 +263,13 @@ def build_pdf(output_path: str):
         ],
         [
             "AI Reviewers",
-            "Google Gemini 1.5 Flash",
+            "Google Gemini",
             "Specialist advisory reviewers (Security, QA, Ops, Dependency). Strict schema isolation.",
         ],
         [
             "Persistence",
             "SQLite / SQLAlchemy Async",
-            "Immutable workflow snapshots and append-only audit trail.",
+            "Workflow and assessment snapshots with an append-only audit trail.",
         ],
     ]
 
@@ -369,7 +369,6 @@ def build_pdf(output_path: str):
 
     tree_text = """
 deploywise-ai/
-├── CLAUDE.md                   # Master engineering rules & frozen contract tag
 ├── README.md                   # Project overview & quickstart guide
 ├── docker-compose.yml          # Containerized orchestration
 ├── .env / .env.example         # Multi-provider config & Gemini API key
@@ -390,7 +389,7 @@ deploywise-ai/
 │   │   ├── llm/                # Adapters: FakeLLM, OllamaLLM, GeminiLLM
 │   │   ├── services/           # Analysis orchestrator & What-If simulation service
 │   │   └── db/                 # Async SQLAlchemy models (Analysis, Finding, Audit)
-│   └── tests/                  # 57 passing tests (rules, scoring, validators, API)
+│   └── tests/                  # Rules, scoring, validators, ingestion, scanners, API
 │
 ├── frontend/
 │   ├── package.json            # React 18, Vite, Lucide-react
@@ -577,7 +576,7 @@ deploywise-ai/
 
 
 if __name__ == "__main__":
-    out_dir = Path("d:/Desktop File/Deploywise AI/docs")
+    out_dir = Path(__file__).resolve().parents[1] / "docs"
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = out_dir / "Deploywise_AI_Workflow_and_Architecture_Guide.pdf"
     build_pdf(str(pdf_path))

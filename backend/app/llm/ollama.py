@@ -22,7 +22,9 @@ class OllamaLLM(LLMProvider):
         self._timeout = timeout or settings.llm_timeout_seconds
         self._temperature = temperature or settings.llm_temperature
 
-    async def complete(self, system_prompt: str, user_prompt: str) -> str:
+    async def complete(
+        self, system_prompt: str, user_prompt: str, *, json_output: bool = True
+    ) -> str:
         """Send a chat completion request to Ollama."""
         payload = {
             "model": self._model,

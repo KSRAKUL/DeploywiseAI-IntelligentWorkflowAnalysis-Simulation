@@ -8,7 +8,6 @@ import {
   FileText,
   Clock,
   Settings,
-  User,
   Plus,
 } from "lucide-react";
 
@@ -67,7 +66,6 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div style={{ fontWeight: 600, color: "var(--text-primary)", marginBottom: 2 }}>
             Deploywise AI v0.1.0
           </div>
-          <div>Contract: contracts-v1</div>
         </div>
       </aside>
 
@@ -75,7 +73,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="main-content">
         <header className="top-bar">
           <div className="breadcrumbs">
-            <span>Governance Console</span>
+            <span>Deploywise AI</span>
             <span>/</span>
             <span className="current" style={{ textTransform: "capitalize" }}>
               {currentView.replace("-", " ")}
@@ -83,34 +81,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="top-actions">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--text-secondary)" }}>
-              <div
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "50%",
-                  backgroundColor: "var(--low)",
-                }}
-              />
-              <span>Deterministic Core: Active</span>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "6px 12px",
-                background: "var(--bg-app)",
-                borderRadius: "var(--radius-sm)",
-                fontSize: 13,
-                fontWeight: 500,
-                color: "var(--text-primary)",
-              }}
-            >
-              <User size={15} color="var(--accent)" />
-              <span>architect@company.com</span>
-            </div>
+            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Rule-based scoring, advisory AI</span>
           </div>
         </header>
 

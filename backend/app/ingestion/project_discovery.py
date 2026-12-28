@@ -5,6 +5,7 @@ package managers, Dockerfiles, and CI/CD workflow configurations.
 """
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from app.core.schemas import (
     WorkflowMetadata,
 )
 from app.ingestion.cicd_parser import parse_cicd_content
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectDiscoveryEngine:
@@ -55,10 +58,18 @@ class ProjectDiscoveryEngine:
         ".vscode",
     }
 
-    def inspect_workspace(self, workspace_path: Path | str, commit_sha: str | None = None, branch: str | None = None) -> tuple[ProjectStructure, WorkflowInput | None]:
+    def inspect_workspace(
+        self,
+        workspace_path: Path | str,
+        project_name: str,
+        commit_sha: str | None = None,
+        branch: str | None = None,
+    ) -> tuple[ProjectStructure, WorkflowInput, bool]:
         """
-        Inspects the workspace directory.
-        Returns a ProjectStructure and the primary detected WorkflowInput (if found or synthesizable).
+        Inspect the workspace directory.
+
+        Returns the project structure, its delivery workflow, and whether that workflow is an
+        assumed baseline (True) because no CI/CD configuration could be read.
         """
         root = Path(workspace_path)
         if not root.exists():
@@ -140,23 +151,22 @@ class ProjectDiscoveryEngine:
             branch=branch,
         )
 
-        # Parse primary CI/CD workflow if available
-        workflow_input: WorkflowInput | None = None
-        if ci_workflows:
-            primary_wf_rel = ci_workflows[0]
-            primary_path = root / primary_wf_rel
+        # A repository often has several workflows; prefer the one that reaches production
+        parsed: list[WorkflowInput] = []
+        for rel_path in ci_workflows:
+            content = (root / rel_path).read_text(encoding="utf-8", errors="replace")
             try:
-                content = primary_path.read_text(encoding="utf-8", errors="replace")
-                workflow_input = parse_cicd_content(content, filename_hint=primary_wf_rel)
-            except Exception:
-                workflow_input = None
+                parsed.append(parse_cicd_content(content, filename_hint=rel_path))
+            except ValueError as exc:
+                logger.warning("Skipping unreadable workflow %s: %s", rel_path, exc)
 
-        # Fallback: if no CI/CD workflow exists in the repository, generate a synthetic baseline
-        # workflow reflecting what a project with these detected languages needs
-        if workflow_input is None:
-            workflow_input = self._generate_baseline_workflow(structure, root.name)
+        if parsed:
+            releasing = [
+                wf for wf in parsed if any(s.type == StageType.DEPLOY_PRODUCTION for s in wf.stages)
+            ]
+            return structure, (releasing or parsed)[0], False
 
-        return structure, workflow_input
+        return structure, self._generate_baseline_workflow(structure, project_name), True
 
     def _generate_baseline_workflow(self, structure: ProjectStructure, project_name: str) -> WorkflowInput:
         """Synthesizes a minimal pipeline reflecting the discovered repository assets."""
@@ -200,6 +210,6 @@ class ProjectDiscoveryEngine:
             stages=stages,
             metadata=WorkflowMetadata(
                 blast_radius=BlastRadius.HIGH,
-                dependencies_changed=bool(structure.package_managers),
+                dependencies_changed=False,
             ),
         )

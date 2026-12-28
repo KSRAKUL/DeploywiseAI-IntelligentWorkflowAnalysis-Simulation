@@ -30,7 +30,12 @@ async def create_tables() -> None:
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency for database sessions."""
+    """
+    FastAPI dependency for database sessions.
+
+    Use it as Depends(get_session, scope="function"). With the default scope the commit runs
+    after the response is sent, so a client could request a record that is not saved yet.
+    """
     async with AsyncSessionLocal() as session:
         try:
             yield session

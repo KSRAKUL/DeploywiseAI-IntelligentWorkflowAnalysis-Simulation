@@ -1,8 +1,6 @@
 """Unit tests for deterministic rules R01-R10 (25+ tests)."""
 from __future__ import annotations
 
-import pytest
-
 from app.core.graph import build_graph
 from app.core.rules.registry import get_all_rules, get_rule_by_id
 from app.core.rules.rules import (

@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { HealthStatus, PolicyConfig } from "../types";
-import { ShieldCheck, Cpu, Key, CheckCircle, Info } from "lucide-react";
+import { AlertCircle, Cpu, ShieldCheck } from "lucide-react";
 
 export const SettingsView: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyConfig | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [geminiKey, setGeminiKey] = useState("");
-  const [keySavedMessage, setKeySavedMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     loadSettings();
@@ -16,23 +14,18 @@ export const SettingsView: React.FC = () => {
 
   const loadSettings = async () => {
     try {
-      setLoading(true);
       const [pol, hlt] = await Promise.all([api.getPolicy(), api.getHealth()]);
       setPolicy(pol);
       setHealth(hlt);
-    } catch {
-      // Fallback
-    } finally {
-      setLoading(false);
+    } catch (err: any) {
+      setError(err.message);
     }
   };
 
-  const handleSaveApiKey = () => {
-    if (!geminiKey.trim()) return;
-    localStorage.setItem("DEPLOYWISE_GEMINI_API_KEY", geminiKey.trim());
-    setKeySavedMessage("Google Gemini API key saved locally! Ready for advisory reviewer calls.");
-    setTimeout(() => setKeySavedMessage(null), 4000);
-  };
+  const llmAvailable = health?.llm.status === "available";
+  const percent = (weight: number) => `${Math.round(weight * 100)}%`;
+  const highRisk = policy?.verdict_thresholds.high_risk ?? 60;
+  const review = policy?.verdict_thresholds.review ?? 30;
 
   return (
     <div>
@@ -40,67 +33,48 @@ export const SettingsView: React.FC = () => {
         <div>
           <h1 className="page-title">Policy & System Settings</h1>
           <p className="page-description">
-            Inspect frozen scoring policy weights, deterministic rule definitions, and AI reviewer provider configuration.
+            Scoring policy, verdict thresholds and system status. Values are read from the backend.
           </p>
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+      {error && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", marginBottom: 20, fontSize: 13, color: "var(--critical)", background: "var(--critical-bg)", border: "1px solid var(--critical-border)", borderRadius: "var(--radius-sm)" }}>
+          <AlertCircle size={18} /> Could not load settings: {error}
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, alignItems: "start" }}>
         {/* System & LLM Status */}
         <div className="card">
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
             <Cpu size={18} color="var(--accent)" />
-            <h2 style={{ fontSize: 16, fontWeight: 700 }}>AI Reviewer Engine Status</h2>
+            <h2 style={{ fontSize: 16, fontWeight: 700 }}>System Status</h2>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
               <span style={{ color: "var(--text-secondary)" }}>Active LLM Provider:</span>
-              <span style={{ fontWeight: 600, fontFamily: "monospace" }}>{health?.llm.provider || "Multi-Model Engine"}</span>
+              <span style={{ fontWeight: 600, fontFamily: "monospace" }}>{health?.llm.provider_name ?? "Unknown"}</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
               <span style={{ color: "var(--text-secondary)" }}>Provider Availability:</span>
-              <span className="badge badge-pass">{health?.llm.status || "available"}</span>
+              <span className={`badge ${llmAvailable ? "badge-pass" : "badge-needs-review"}`}>{health?.llm.status ?? "unknown"}</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
               <span style={{ color: "var(--text-secondary)" }}>Backend Version:</span>
-              <span style={{ fontWeight: 600 }}>v{health?.version || "0.1.0"}</span>
+              <span style={{ fontWeight: 600 }}>{health ? `v${health.version}` : "Unknown"}</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0" }}>
-              <span style={{ color: "var(--text-secondary)" }}>Golden Rule Enforcement:</span>
-              <span style={{ color: "var(--low)", fontWeight: 600 }}>Active (Strict Advisory Isolation)</span>
+              <span style={{ color: "var(--text-secondary)" }}>Database:</span>
+              <span style={{ fontWeight: 600 }}>{health?.database ?? "Unknown"}</span>
             </div>
           </div>
 
-          {/* Google API Key Configuration */}
-          <div style={{ marginTop: 20, paddingTop: 18, borderTop: "1px solid var(--border)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
-              <Key size={15} color="var(--accent)" />
-              <span>Google Gemini API Key (Optional)</span>
-            </div>
-            <p style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 10 }}>
-              Whenever you wish to share your Google API key, enter it here or set <code>GEMINI_API_KEY</code> in <code>.env</code>.
-            </p>
-
-            {keySavedMessage && (
-              <div style={{ padding: "6px 10px", background: "var(--low-bg)", color: "var(--low)", borderRadius: 4, marginBottom: 8, fontSize: 12 }}>
-                {keySavedMessage}
-              </div>
-            )}
-
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                type="password"
-                placeholder="AIzaSy..."
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-                style={{ flex: 1, padding: "7px 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", fontSize: 12 }}
-              />
-              <button className="btn btn-primary btn-sm" onClick={handleSaveApiKey}>
-                Save Key
-              </button>
-            </div>
-          </div>
+          <p style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 14, lineHeight: 1.5 }}>
+            The provider is configured on the server with <code>LLM_PROVIDER</code> in <code>.env</code>. Its
+            output is advisory and never changes a score or verdict.
+          </p>
         </div>
 
         {/* Frozen Policy Inspection */}
@@ -108,41 +82,26 @@ export const SettingsView: React.FC = () => {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <ShieldCheck size={18} color="var(--accent)" />
-              <h2 style={{ fontSize: 16, fontWeight: 700 }}>Frozen Policy v1.0.0</h2>
+              <h2 style={{ fontSize: 16, fontWeight: 700 }}>Scoring Policy {policy ? `v${policy.policy_version}` : ""}</h2>
             </div>
-            <span className="badge badge-pass" style={{ fontSize: 11 }}>100/100 Clean Pass Model</span>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {/* Category Weights */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
-                CATEGORY WEIGHTS (Sum = 100%)
+                CATEGORY WEIGHTS
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, fontSize: 12 }}>
+                {Object.entries(policy?.category_weights ?? {}).map(([category, weight]) => (
+                  <div key={category} style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
+                    <div style={{ color: "var(--text-secondary)", textTransform: "capitalize" }}>{category}</div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{percent(weight)}</div>
+                  </div>
+                ))}
                 <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Security</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>25%</div>
-                </div>
-                <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Testing</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>25%</div>
-                </div>
-                <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Recovery</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>20%</div>
-                </div>
-                <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Dependency</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>15%</div>
-                </div>
-                <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Governance</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>15%</div>
-                </div>
-                <div style={{ background: "var(--bg-app)", padding: 8, borderRadius: 4 }}>
-                  <div style={{ color: "var(--text-secondary)" }}>Category Cap</div>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>100 pts</div>
+                  <div style={{ color: "var(--text-secondary)" }}>Category cap</div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{policy?.category_cap ?? "-"} pts</div>
                 </div>
               </div>
             </div>
@@ -150,52 +109,33 @@ export const SettingsView: React.FC = () => {
             {/* Severity Penalty Points */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
-                SEVERITY PENALTY DEDUCTIONS (Subtracted from 100)
+                RISK POINTS PER FINDING (before category weighting)
               </div>
               <div style={{ display: "flex", gap: 10, fontSize: 12, flexWrap: "wrap" }}>
-                <span className="badge badge-blocked">Critical: -50 pts</span>
-                <span className="badge badge-high-risk">High: -30 pts</span>
-                <span className="badge badge-needs-review">Medium: -15 pts</span>
-                <span className="badge badge-pass">Low: -5 pts</span>
+                <span className="badge badge-blocked">Critical: {policy?.severity_points.critical ?? "-"}</span>
+                <span className="badge badge-high-risk">High: {policy?.severity_points.high ?? "-"}</span>
+                <span className="badge badge-needs-review">Medium: {policy?.severity_points.medium ?? "-"}</span>
+                <span className="badge badge-pass">Low: {policy?.severity_points.low ?? "-"}</span>
               </div>
             </div>
 
-            {/* Verdict Thresholds (100/100 is Clean Pass) */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 8 }}>
-                DELIVERY ASSURANCE VERDICT THRESHOLDS (100 / 100 = Clean Pass)
+                VERDICT BY ASSURANCE SCORE (100 minus risk points)
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "var(--bg-app)", borderRadius: 4 }}>
-                  <span className="badge badge-pass" style={{ minWidth: 90, textAlign: "center" }}>100 / 100</span>
-                  <span style={{ fontWeight: 600, color: "var(--low)" }}>100% CLEAN PASS</span>
-                  <span style={{ color: "var(--text-muted)" }}>— Zero risk deductions; pristine delivery pipeline</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "var(--bg-app)", borderRadius: 4 }}>
-                  <span className="badge badge-pass" style={{ minWidth: 90, textAlign: "center" }}>≥ 70 / 100</span>
-                  <span style={{ fontWeight: 600, color: "var(--low)" }}>PASS</span>
-                  <span style={{ color: "var(--text-muted)" }}>— Penalty points &lt; 30; delivery safe for release</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "var(--bg-app)", borderRadius: 4 }}>
-                  <span className="badge badge-needs-review" style={{ minWidth: 90, textAlign: "center" }}>40 – 69 / 100</span>
-                  <span style={{ fontWeight: 600, color: "var(--medium)" }}>NEEDS_REVIEW</span>
-                  <span style={{ color: "var(--text-muted)" }}>— Penalty points 30 – 59; non-critical governance checks failed</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "var(--bg-app)", borderRadius: 4 }}>
-                  <span className="badge badge-high-risk" style={{ minWidth: 90, textAlign: "center" }}>&lt; 40 / 100</span>
-                  <span style={{ fontWeight: 600, color: "var(--high)" }}>HIGH_RISK</span>
-                  <span style={{ color: "var(--text-muted)" }}>— Penalty points ≥ 60; significant risk across delivery pipeline</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", background: "var(--critical-bg)", borderRadius: 4 }}>
-                  <span className="badge badge-blocked" style={{ minWidth: 90, textAlign: "center" }}>Any Blocker</span>
-                  <span style={{ fontWeight: 600, color: "var(--critical)" }}>BLOCKED</span>
-                  <span style={{ color: "var(--critical)" }}>— Mandatory safety gate failed (triggers release block regardless of score)</span>
-                </div>
+                {[
+                  { range: `Above ${100 - review}`, badge: "badge-pass", label: "Pass" },
+                  { range: `Above ${100 - highRisk}, up to ${100 - review}`, badge: "badge-needs-review", label: "Needs review" },
+                  { range: `${100 - highRisk} or lower`, badge: "badge-high-risk", label: "High risk" },
+                  { range: "Any blocking finding, regardless of score", badge: "badge-blocked", label: "Blocked" },
+                ].map((row) => (
+                  <div key={row.label} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 10px", background: "var(--bg-app)", borderRadius: 4 }}>
+                    <span className={`badge ${row.badge}`} style={{ minWidth: 96, justifyContent: "center" }}>{row.label}</span>
+                    <span>{row.range}</span>
+                  </div>
+                ))}
               </div>
-            </div>
-
-            <div style={{ fontSize: 11, color: "var(--text-muted)", background: "var(--bg-app)", padding: 8, borderRadius: 4, lineHeight: 1.5 }}>
-              💡 <strong>Human Psychology Standard:</strong> 100/100 represents a completely clean, zero-risk delivery pipeline. Deterministic policy violations deduct penalty points, lowering the score towards 0. Any blocking finding immediately halts production promotion.
             </div>
           </div>
         </div>

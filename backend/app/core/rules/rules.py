@@ -14,7 +14,6 @@ from app.core.schemas import (
     StageType,
 )
 
-
 # ---------------------------------------------------------------------------
 # R01 — Missing Tests
 # ---------------------------------------------------------------------------
@@ -269,8 +268,8 @@ class R05UnownedStage(BaseRule):
 
 class R06InvalidStageOrder(BaseRule):
     """
-    R06: Production deploy is not downstream of required tests/security,
-         or approval comes after deploy.
+    R06: An approval stage runs after the production deploy it should guard.
+         (Entirely missing gates are reported by R01, R02 and R03.)
     Severity: High | Blocking: No
     """
 
@@ -285,16 +284,8 @@ class R06InvalidStageOrder(BaseRule):
             return []
 
         findings: list[Finding] = []
-        required_before_prod = [
-            StageType.UNIT_TEST,
-            StageType.SECURITY_SCAN,
-            StageType.APPROVAL,
-        ]
-
         for prod in graph.get_production_nodes():
-            ancestors = graph.ancestors(prod)
             prod_descendants = graph.reachable_from(prod)
-            ancestor_types = {graph.graph.nodes[a].get("stage_type") for a in ancestors}
 
             # Check approval doesn't come AFTER deploy
             for desc in prod_descendants:
@@ -318,12 +309,6 @@ class R06InvalidStageOrder(BaseRule):
                             "All approval stages appear before production deploy in the DAG."
                         ),
                     ))
-
-            # Check required types exist in ancestors
-            for required in required_before_prod:
-                if required.value not in ancestor_types:
-                    # Already caught by R01/R02/R03 — skip duplicates
-                    pass
 
         return findings
 

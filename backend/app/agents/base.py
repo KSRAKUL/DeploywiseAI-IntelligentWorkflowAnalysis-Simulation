@@ -14,7 +14,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.core.schemas import Finding, FindingSource
+from app.config import settings
+from app.core.schemas import Finding
 from app.llm.provider import LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -76,11 +77,11 @@ class BaseAgent:
 
     role: str
     category: str
-    timeout_seconds: int = 30
-    max_retries: int = 1
 
     def __init__(self, llm: LLMProvider) -> None:
         self._llm = llm
+        self.timeout_seconds = settings.llm_timeout_seconds
+        self.max_retries = settings.llm_max_retries
 
     def _build_user_prompt(self, workflow_json: dict[str, Any], findings_json: list[dict]) -> str:
         """Build the user prompt with workflow and existing findings context."""
@@ -162,6 +163,7 @@ class BaseAgent:
             [f.model_dump(mode="json") for f in rule_findings],
         )
 
+        base_prompt = user_prompt
         retry_count = 0
         rejection_count = 0
 
@@ -182,7 +184,7 @@ class BaseAgent:
                     if attempt < self.max_retries:
                         retry_count += 1
                         user_prompt = (
-                            f"Your previous response was invalid: {e}. "
+                            f"{base_prompt}\n\nYour previous response was invalid: {e}. "
                             f"Return ONLY a valid JSON array."
                         )
                         continue
@@ -210,7 +212,7 @@ class BaseAgent:
                     output_hash=output_hash,
                 )
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.warning(f"Agent '{self.role}' timed out after {self.timeout_seconds}s")
                 duration_ms = int((time.monotonic() - start) * 1000)
                 return AgentResult(

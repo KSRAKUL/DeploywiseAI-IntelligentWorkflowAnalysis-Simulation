@@ -1,432 +1,282 @@
-# DeploywiseAI-IntelligentWorkflowAnalysis-Simulation
+# Deploywise AI
 
-<p align="center">
-  <strong>Enterprise Platform for Intelligent Software Workflow Analysis, Deterministic Risk Detection, and What-If Architecture Simulation.</strong>
-</p>
+**Workflow risk analysis and What-If simulation for software delivery pipelines.**
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/FastAPI-0.111%2B-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=black" alt="React 18" />
-  <img src="https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tests-70%20Passed-success?logo=pytest&logoColor=white" alt="Tests" />
-  <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License" />
-</p>
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.121%2B-009688?logo=fastapi&logoColor=white)
+![React 18](https://img.shields.io/badge/React-18-20232A?logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-28704A)
 
----
+Deploywise AI reviews a delivery pipeline before it runs. It finds missing tests, security scans, approvals and rollback plans, scores the release from 0 to 100, and lets you test a safer pipeline before you change the real one.
 
-## 📖 Table of Contents
+Scores and verdicts come only from fixed rules and scanners. AI models can explain the results, but they cannot change them.
 
-- [Overview & Purpose](#-overview--purpose)
-- [Key Features](#-key-features)
-- [System Architecture & The Golden Rule](#-system-architecture--the-golden-rule)
-- [Multi-Modal Project Ingestion](#-multi-modal-project-ingestion)
-- [Deterministic Rules Engine (R01–R10)](#-deterministic-rules-engine-r01r10)
-- [Human Psychology Scoring Model (100/100 Clean Pass)](#-human-psychology-scoring-model-100100-clean-pass)
-- [What-If Risk Simulation & Architecture Diagrams](#-what-if-risk-simulation--architecture-diagrams)
-- [Native Security & Reliability Scanners](#-native-security--reliability-scanners)
-- [Developer Encouragement & Actionable Guidance](#-developer-encouragement--actionable-guidance)
-- [Repository Structure](#-repository-structure)
-- [Quick Start Guide](#-quick-start-guide)
-  - [Prerequisites](#prerequisites)
-  - [Backend Setup](#1-backend-setup)
-  - [Frontend Setup](#2-frontend-setup)
-  - [Docker Compose Deployment](#3-docker-compose-deployment)
-- [Running Automated Tests](#-running-automated-tests)
-- [API Reference](#-api-reference)
-- [Security, Privacy & Governance](#-security-privacy--governance)
-- [License](#-license)
+![Overview page listing recent assessments with their scores and verdicts](docs/images/overview.png)
 
----
+## Contents
 
-## 🎯 Overview & Purpose
+- [Features](#features)
+- [Quick start](#quick-start)
+- [Workflow before and after](#workflow-before-and-after)
+- [Screenshots](#screenshots)
+- [How it works](#how-it-works)
+- [Rules](#rules)
+- [Scoring](#scoring)
+- [Scanners](#scanners)
+- [Configuration](#configuration)
+- [API](#api)
+- [Development](#development)
+- [Limitations](#limitations)
+- [License](#license)
 
-Modern software development organizations face severe release risks: broken deployments, missing security scans, unowned production steps, unverified dependency upgrades, and untracked blast radiuses that cause downtime and vulnerabilities.
+## Features
 
-**Deploywise AI** is an intelligent workflow pre-flight assurance platform. It automatically inspects software delivery pipelines **before execution**, identifies latent risks, computes deterministic policy scores, generates corrected delivery architectures, and allows release teams to test remediation scenarios safely using an in-memory **What-If simulation engine**.
+- **Project assessment** from a public GitHub repository, ZIP archive, CI/CD YAML (GitHub Actions or GitLab CI), diagram (PNG, JPEG, SVG or PDF), or workflow JSON.
+- **Ten deterministic rules** that check tests, security, approval, rollback, ownership, ordering, monitoring and staging.
+- **Built-in scanners** for committed secrets, Dockerfile problems and dependency manifests.
+- **What-If simulation** that adds missing gates in memory and compares the score before and after. The saved workflow is never modified.
+- **Workflow builder** with templates and keyword-based stage generation.
+- **Reports** in PDF, Markdown and JSON, plus an audit trail of analyses and reviewer decisions.
 
----
+## Quick start
 
-## 🌟 Key Features
+You need Python 3.11 or later, Node.js 20.19 or later, and Git. No API key is required.
 
-1. **Deterministic Decisiveness (The Golden Rule)**
-   - Pure Python rules (**R01–R10**) and static security scanners calculate risk scores and verdicts without relying on non-deterministic LLM logic.
-   - AI models provide advisory summaries and remediation guidance only, ensuring **zero hallucinations in risk scores**.
-
-2. **Human Psychology Delivery Assurance Model (100/100 Clean Pass)**
-   - High scores represent superior health: **100/100 indicates a pristine, zero-risk delivery pipeline**.
-   - Violations deduct weighted severity penalty points, lowering the score towards 0.
-   - Any mandatory blocking violation halts release promotion immediately (`⛔ BLOCKED`).
-
-3. **Multi-Modal Project Ingestion**
-   - **GitHub Repositories**: Clones, discovers frameworks, detects CI/CD workflows, and evaluates project structure.
-   - **ZIP Archives**: Drag-and-drop code archives with built-in path-traversal protection.
-   - **CI/CD Pipelines**: Parses GitHub Actions, GitLab CI, and custom YAML workflow definitions.
-   - **Architecture Diagrams & Reports**: OCR and visual pipeline diagram ingestion (PNG, JPEG, SVG, PDF).
-
-4. **Interactive What-If Risk Simulation Console**
-   - Speculatively test adding safety gates (Security Scans, Approval Gates, Rollback Plans, Post-Deploy Probes) on in-memory graphs.
-   - Instant delta calculation showing baseline score, simulated score, and violation resolution.
-   - Side-by-side visualization comparing the **Existing Delivery Pipeline** with the **Future Delivery Pipeline (Proposed Target State)**.
-   - **Original workflows are strictly immutable and never mutated**.
-
-5. **Native Security Scanners**
-   - Built-in static secret detection (AWS keys, GitHub tokens, generic private keys, credentials).
-   - Dockerfile hygiene scanner (root execution, latest tags, credential exposure).
-   - Dependency vulnerability and lockfile verification.
-
-6. **Executive PDF & Markdown Reports**
-   - Audit-ready, exportable reports including execution coverage, category breakdown, remediation roadmaps, and policy versions.
-
----
-
-## 🏛 System Architecture & The Golden Rule
-
-```
-                      ┌──────────────────────────────────────────────┐
-                      │          MULTI-MODAL INGESTION LAYER         │
-                      │  GitHub Repo | ZIP Upload | CI/CD | Diagram  │
-                      └──────────────────────┬───────────────────────┘
-                                             │
-                                             ▼
-                      ┌──────────────────────────────────────────────┐
-                      │          PROJECT DISCOVERY ENGINE            │
-                      │  Stack Detection | File Parser | Topo-Sort   │
-                      └──────────────────────┬───────────────────────┘
-                                             │
-                     ┌───────────────────────┴───────────────────────┐
-                     │                                               │
-                     ▼                                               ▼
-      ┌─────────────────────────────┐                 ┌─────────────────────────────┐
-      │  DETERMINISTIC ENGINE (R-R) │                 │   NATIVE STATIC SCANNERS    │
-      │  Rules R01 - R10 Evaluation │                 │  Secrets | Docker | Package │
-      └──────────────┬──────────────┘                 └──────────────┬──────────────┘
-                     │                                               │
-                     └───────────────────────┬───────────────────────┘
-                                             │ Verified Findings
-                                             ▼
-                      ┌──────────────────────────────────────────────┐
-                      │          FROZEN SCORING ENGINE               │
-                      │  Weighted Category Sum (Banker's Rounding)   │
-                      │  Assurance Score = 100 - Penalty Deductions  │
-                      └──────────────────────┬───────────────────────┘
-                                             │
-                     ┌───────────────────────┴───────────────────────┐
-                     │                                               │
-                     ▼ (Deterministic)                               ▼ (Strictly Advisory)
-      ┌─────────────────────────────┐                 ┌─────────────────────────────┐
-      │   VERDICT & BLOCKING GATE   │                 │   AI ADVISORY REVIEWERS     │
-      │   PASS | REVIEW | BLOCKED   │                 │   Gemini 1.5 Flash / Ollama │
-      │   (Zero LLM Hallucinations) │                 │   (Explains & Guides Only)  │
-      └──────────────┬──────────────┘                 └──────────────┬──────────────┘
-                     │                                               │
-                     └───────────────────────┬───────────────────────┘
-                                             │
-                                             ▼
-                      ┌──────────────────────────────────────────────┐
-                      │    ENTERPRISE WEB CONSOLE & WHAT-IF ENGINE   │
-                      │  Existing vs Future Diagrams | PDF Reports   │
-                      └──────────────────────────────────────────────┘
-```
-
-### The Golden Rule
-> **Deterministic Decisiveness:**
-> Risk scores, category weights, and release-blocking verdicts are decided **exclusively** by deterministic Python rules and static scanners. AI models act as specialist advisors (`source="agent"`, `advisory=True`, `blocking=False`) and can never alter numeric scores, severity ratings, or release verdicts.
-
----
-
-## 📥 Multi-Modal Project Ingestion
-
-Deploywise AI accepts input through 4 primary ingestion channels:
-
-1. **GitHub Repository URL**:
-   - Clones repository directly into isolated temporary storage.
-   - Automatically detects languages (Python, TypeScript, Go, Java, Rust, Docker, etc.), frameworks, and package manifests (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `pom.xml`).
-   - Identifies CI/CD pipelines under `.github/workflows/` and `.gitlab-ci.yml`.
-
-2. **ZIP Archive Upload**:
-   - Secure extraction engine with **Zip-Slip protection** preventing path traversal attacks.
-   - Extracts, catalogs, and analyzes directory trees up to 50 MB.
-
-3. **CI/CD Pipeline Content (YAML)**:
-   - Paste GitHub Actions or workflow definitions directly.
-   - Reconstructs pipeline stage DAGs, execution dependencies, and environment targets.
-
-4. **Architecture Diagrams & Project Reports (PNG / JPEG / SVG / PDF)**:
-   - Uses OCR and multi-modal vision intelligence to interpret visual workflows and system architecture blueprints.
-   - Reconstructs declared stages and outputs interactive Mermaid DAGs.
-
----
-
-## 📋 Deterministic Rules Engine (R01–R10)
-
-All 10 core safety rules are deterministically evaluated against the workflow Directed Acyclic Graph (DAG):
-
-| Rule ID | Rule Name | Category | Default Severity | Blocking | Detection Logic |
-|:---:|:---|:---:|:---:|:---:|:---|
-| **R01** | Missing Automated Tests | Testing | High | No | Triggered when deployment to production occurs without a prior `unit_test` or `integration_test` stage. |
-| **R02** | Missing Security Scan | Security | Critical | **Yes (BLOCKED)** | Triggered when a production deployment workflow lacks an automated vulnerability or secrets security scan. |
-| **R03** | Missing Governance Approval | Governance | Critical | **Yes (BLOCKED)** | Triggered when changes target production without an explicit human approval or release governance gate. |
-| **R04** | No Rollback Plan | Recovery | High / Critical | No | Triggered when a production deployment has no automated rollback procedure. Escalates to **Critical** on high blast radius. |
-| **R05** | Unowned Stage | Governance | Medium / High | No | Triggered when any pipeline stage lacks a designated responsible owner or team email. Escalates to **High** on production stages. |
-| **R06** | Invalid Gate Ordering | Dependency | High | No | Triggered when an approval or validation gate is topologically positioned after the production deployment stage. |
-| **R07** | Missing Post-Deploy Probe | Recovery | Medium | No | Triggered when a production deployment has no post-deploy health check or canary monitoring verification. |
-| **R08** | Unverified Dependency Change | Dependency | High | No | Triggered when project dependencies have changed (`dependencies_changed=true`) but no dependency audit stage ran. |
-| **R09** | Bypassable Safety Gates | Testing | High | No | Triggered when test or validation stages have `continue_on_failure: true` or skippable execution flags enabled. |
-| **R10** | Missing Staging Validation | Testing | Medium | No | Triggered when promotion to production lacks a staging environment validation and smoke-testing phase. |
-
----
-
-## 📊 Human Psychology Scoring Model (100/100 Clean Pass)
-
-Deploywise AI adopts the **human psychology scoring standard**:
-- **100 / 100** represents a pristine, completely clean pipeline.
-- Identified violations deduct weighted severity penalty points.
-- **Delivery Assurance Score** is calculated as:
-
-$$\text{Delivery Assurance Score} = \max\left(0, \min\left(100, 100 - \sum_{\text{categories}} (\text{Capped Category Penalty} \times \text{Weight})\right)\right)$$
-
-### Category Weights (Sum = 100%)
-- **Security**: 25% (0.25)
-- **Testing**: 25% (0.25)
-- **Recovery**: 20% (0.20)
-- **Dependency**: 15% (0.15)
-- **Governance**: 15% (0.15)
-- **Category Cap**: 100 points maximum penalty per category.
-
-### Severity Penalty Points (Subtracted from 100)
-- **Critical**: -50 points
-- **High**: -30 points
-- **Medium**: -15 points
-- **Low**: -5 points
-
-### Verdict Thresholds
-| Assurance Score | Verdict | Status & Meaning |
-|:---:|:---:|:---|
-| **100 / 100** | **100% CLEAN PASS** | Zero violations; pristine, fully-guarded workflow. |
-| **≥ 70 / 100** | **PASS** | Deductions < 30 points; safe for production release. |
-| **40 – 69 / 100** | **NEEDS_REVIEW** | Deductions 30–59 points; non-critical checks failed. Review recommended. |
-| **< 40 / 100** | **HIGH_RISK** | Deductions ≥ 60 points; elevated delivery risk detected across controls. |
-| **Any Blocker** | **BLOCKED** | Mandatory safety gate violation (**R02**, **R03**, or critical blocker). Immediate release block. |
-
----
-
-## 🔬 What-If Risk Simulation & Architecture Diagrams
-
-The **What-If Simulation Console** allows engineers and release managers to test graph changes in memory:
-- **1-Click Remediation**: Add security scans, governance gates, rollback stages, or post-deploy health probes with single-click presets.
-- **Custom Operations**: Add or remove arbitrary nodes and rewire dependencies.
-- **Instant Risk Delta**: Compares baseline vs. simulated scores and tracks whether the verdict upgrades from `BLOCKED` to `PASS`.
-- **Side-by-Side Mermaid Diagrams**:
-  - **Existing Delivery Pipeline**: Highlights detected vulnerabilities and missing gates in red.
-  - **Future Delivery Pipeline (Proposed Target State)**: Visualizes the remediated workflow with added safety gates in blue/green.
-
----
-
-## 🛡 Native Security & Reliability Scanners
-
-Deploywise AI includes native, self-contained static analysis engines that require no external SaaS subscriptions:
-
-1. **Native Secret Scanner**:
-   - Detects AWS Access Keys (`AKIA...`), GitHub Personal Access Tokens (`ghp_...`), Google API Keys (`AIzaSy...`), Slack tokens, generic private keys, and hardcoded passwords.
-2. **Native Dockerfile Hygiene Scanner**:
-   - Flags missing non-root user declarations (`USER`), unpinned base images (`:latest`), exposed sensitive ports, and missing healthcheck instructions (`HEALTHCHECK`).
-3. **Native Dependency & Lockfile Scanner**:
-   - Audits manifests across npm (`package.json`), Python (`requirements.txt`, `Pipfile`), and Go (`go.mod`).
-
----
-
-## 💡 Developer Encouragement & Actionable Guidance
-
-Rather than just listing errors, Deploywise AI motivates engineers through positive feedback and actionable guidance:
-- **Status Levels**: `healthy`, `needs_attention`, `blocked`, `verified`, `partial_evidence`.
-- **Targeted Action Item**: Every finding includes **Evidence Detected**, **Why It Matters**, **Potential Consequence**, **Recommended Fix**, and **Verification Criteria**.
-- **1-Click Copy Fix**: Copy ready-to-apply patches for GitHub Actions, Dockerfiles, and configuration files.
-
----
-
-## 📁 Repository Structure
-
-```
-DeploywiseAI/
-├── backend/
-│   ├── app/
-│   │   ├── api/             # FastAPI REST endpoints (assessments, workflows, reports, audit, health)
-│   │   ├── core/            # Core deterministic engine
-│   │   │   ├── rules/       # R01–R10 deterministic rule implementations
-│   │   │   ├── graph.py     # NetworkX DAG reachability & cycle detection
-│   │   │   ├── scoring.py   # Frozen scoring engine & banker's rounding
-│   │   │   ├── schemas.py   # Pydantic v2 data contracts
-│   │   │   └── policy.py    # Policy configuration loader
-│   │   ├── db/              # SQLAlchemy async database models & sessions
-│   │   ├── ingestion/       # GitHub repo, ZIP, CI/CD, and diagram parsers
-│   │   ├── scanners/        # Native secret, docker, and dependency scanners
-│   │   ├── services/        # Orchestration, diagrams, what-if, encouragement
-│   │   ├── reporting/       # PDF & Markdown report generators
-│   │   ├── llm/             # Bounded LLM adapters (Gemini, Ollama, Fake)
-│   │   ├── config.py        # Pydantic Settings configuration
-│   │   └── main.py          # FastAPI application entry point
-│   ├── tests/               # 70 passing unit, integration, and scoring tests
-│   ├── pyproject.toml       # Backend dependencies & metadata
-│   ├── Dockerfile           # Backend container build
-│   └── .env.example         # Backend environment template
-├── frontend/
-│   ├── src/
-│   │   ├── components/      # AppShell, RiskScoreGauge, MermaidViewer, FindingDrawer
-│   │   ├── views/           # ProjectAssessment, Workflows, WhatIf, Analysis, Reports, Settings
-│   │   ├── lib/api.ts       # Typed REST API client
-│   │   ├── types/index.ts   # Shared TypeScript interface definitions
-│   │   ├── App.tsx          # Root view routing & sample workflows
-│   │   └── main.tsx         # React DOM entry point
-│   ├── package.json         # Frontend dependencies (React, Vite, Lucide, Mermaid)
-│   ├── tsconfig.json        # TypeScript strict configuration
-│   ├── vite.config.ts       # Vite bundler & dev server config
-│   └── Dockerfile           # Frontend container build
-├── data/
-│   ├── policies/            # default_policy_v1.yaml (Frozen policy weights)
-│   └── sample_workflows/    # 6 pre-configured evaluation scenarios
-├── docs/
-│   ├── ARCHITECTURE.md      # Detailed system architecture & design
-│   ├── DECISIONS.md         # Architecture Decision Records (ADRs)
-│   ├── DEMO_SCRIPT.md       # Interactive evaluation walkthrough guide
-│   └── Deploywise_AI_Project_Blueprint.md
-├── docker-compose.yml       # Production multi-container orchestration
-├── .gitignore               # Strict exclusion of secrets, DBs, and artifacts
-├── .env.example             # Root environment template
-└── README.md                # Comprehensive documentation
-```
-
----
-
-## 🚀 Quick Start Guide
-
-### Prerequisites
-- **Python**: 3.11 or higher
-- **Node.js**: 18.x or higher (npm 9+)
-- **Git**
-
----
-
-### 1. Backend Setup
+**1. Start the backend**
 
 ```bash
-# Navigate to backend directory
 cd backend
-
-# Create and activate virtual environment
 python -m venv .venv
-
-# Windows:
-.venv\Scripts\activate
-# Linux/macOS:
-# source .venv/bin/activate
-
-# Install dependencies
-pip install -e .
-
-# Copy environment configuration
-cp .env.example .env
-
-# Start FastAPI development server
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+.venv\Scripts\activate          # Linux and macOS: source .venv/bin/activate
+pip install -e ".[dev]"
+python -m uvicorn app.main:app --port 8000
 ```
 
-- **Interactive API Documentation (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Health Check Endpoint**: [http://localhost:8000/health](http://localhost:8000/health)
-
----
-
-### 2. Frontend Setup
+**2. Start the frontend** in a second terminal
 
 ```bash
-# Open a new terminal and navigate to frontend directory
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start Vite development server
 npm run dev
 ```
 
-- **Web Application Console**: [http://localhost:3000](http://localhost:3000)
+**3. Open <http://localhost:3000>** and click **01 Bad Release** to see a blocked pipeline. The [demonstration walkthrough](docs/DEMO_SCRIPT.md) covers the rest.
 
----
+Interactive API documentation is at <http://localhost:8000/docs>.
 
-### 3. Docker Compose Deployment
-
-Run the complete multi-tier application with a single command:
+### Docker
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
-- **Frontend**: `http://localhost:3000`
-- **Backend API**: `http://localhost:8000`
+The application is then available at <http://localhost:3000>. Data is kept in the `deploywise-data` volume.
 
----
+## Workflow before and after
 
-## 🧪 Running Automated Tests
+This example is a GitHub Actions release with three jobs. Its unit tests are allowed to fail, and it deploys straight to production.
 
-Deploywise AI includes a test suite covering unit tests, frozen scoring regression tests, static scanner validation, and API integration:
+**Existing pipeline: 51/100, blocked**
+
+![Existing pipeline with build, unit tests and production deployment stages](docs/images/workflow-existing.png)
+
+**Recommended pipeline, with missing gates in blue**
+
+![Recommended pipeline that adds a security scan, staging deployment, staging validation, approval, rollback plan and health check](docs/images/workflow-recommended.png)
+
+## Screenshots
+
+### Project assessment
+
+![Assessment results for a ZIP archive, showing a blocked release and its coverage](docs/images/assessment-results.png)
+
+### Recommended changes
+
+![Recommended pipeline diagram and the reason for each added stage](docs/images/assessment-diagram.png)
+
+### Risk analysis
+
+![Risk analysis with the assurance score and deductions by category](docs/images/risk-analysis.png)
+
+### What-If simulation
+
+![What-If simulation raising the assurance score from 51 to 100](docs/images/what-if-simulation.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Submit a project**
+
+![Project submission form with CI/CD YAML](docs/images/assess-project.png)
+
+**Findings**
+
+![List of assessment findings](docs/images/findings.png)
+
+**Workflow builder**
+
+![Workflow builder with templates](docs/images/workflow-builder.png)
+
+**Reports**
+
+![Report preview](docs/images/reports.png)
+
+**Audit trail**
+
+![Audit trail](docs/images/audit-trail.png)
+
+**Policy and settings**
+
+![Scoring policy and system status](docs/images/policy-settings.png)
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart TD
+    A["GitHub, ZIP, CI/CD YAML, diagram or JSON"] --> B["Ingestion and project discovery"]
+    B --> C["Workflow graph"]
+    B --> D["Scanners: secrets, Docker, dependencies"]
+    C --> E["Rules R01 to R10"]
+    E --> F["Score"]
+    E --> G["Verdict"]
+    F --> G
+    D -->|"blocking findings"| G
+    F --> H["Results, What-If simulation, reports"]
+    G --> H
+    D --> H
+    E -.-> I["AI reviewers, advisory only"]
+    I -.-> H
+```
+
+The same workflow, policy version and rule set always give the same score. If the AI provider is unavailable, the analysis still completes. See [Architecture](docs/ARCHITECTURE.md) and [Decisions](docs/DECISIONS.md) for details.
+
+## Rules
+
+| ID | Check | Category | Severity | Blocks release |
+|:---|:---|:---|:---|:---:|
+| R01 | No tests before production | Testing | High | No |
+| R02 | No security scan before production | Security | Critical | **Yes** |
+| R03 | No approval before production | Governance | Critical | **Yes** |
+| R04 | No rollback plan | Recovery | High, or Critical with a high blast radius | No |
+| R05 | Stage has no owner | Governance | Medium, or High for deployment stages | No |
+| R06 | Gate placed after the deployment it protects | Dependency | High | No |
+| R07 | No monitoring after deployment | Recovery | Medium | No |
+| R08 | Dependencies changed without a check | Dependency | High | No |
+| R09 | Tests can be skipped or ignored | Testing | High | No |
+| R10 | No staging deployment and validation | Testing | Medium | No |
+
+## Scoring
+
+The **Delivery Assurance Score** is 100 minus the weighted risk points. A score of 100 means that no rule was violated.
+
+1. Each finding adds risk points to its category: Critical 50, High 30, Medium 15, Low 5.
+2. Each category is capped at 100 points.
+3. Categories are weighted: Security 25%, Testing 25%, Recovery 20%, Dependency 15%, Governance 15%.
+
+| Verdict | Condition |
+|:---|:---|
+| **PASS** | Score above 70 |
+| **NEEDS REVIEW** | Score above 40, up to 70 |
+| **HIGH RISK** | Score of 40 or lower |
+| **BLOCKED** | Any blocking finding, regardless of score |
+
+A critical scanner finding, such as a committed credential, also blocks the release. Scanner findings do not change the numeric score. The policy is stored in [`default_policy_v1.yaml`](data/policies/default_policy_v1.yaml).
+
+## Scanners
+
+| Scanner | Included | Checks |
+|:---|:---:|:---|
+| Secrets | Yes | Cloud keys, access tokens, private keys and hardcoded passwords. Matches are redacted in reports. |
+| Docker | Yes | Unpinned base images, root user, secrets in build instructions, missing health check |
+| Dependencies | Yes | Missing lockfiles and unpinned versions |
+| gitleaks, bandit, semgrep, trivy, osv-scanner, checkov | Optional | Run when installed on the backend host |
+
+Assessment coverage shows how many of these checks ran. A scanner that is not installed is listed as skipped, never as passed.
+
+## Configuration
+
+The defaults work without any configuration. To change them, copy the template and edit `backend/.env`:
 
 ```bash
 cd backend
-pytest -v
+cp .env.example .env
 ```
+
+| Variable | Default | Purpose |
+|:---|:---|:---|
+| `LLM_PROVIDER` | `fake` | `fake` (offline), `ollama` (local) or `gemini` |
+| `GEMINI_API_KEY` | empty | Required for `gemini` |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model name |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./deploywise.db` | Database location |
+
+Never commit `.env`. It is excluded by `.gitignore`.
+
+## API
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| `GET` | `/health` | Service, database and AI provider status |
+| `GET` | `/policy` | Scoring policy |
+| `POST` | `/assessments/github` | Assess a public GitHub repository |
+| `POST` | `/assessments/zip` | Assess a ZIP archive (up to 50 MB) |
+| `POST` | `/assessments/cicd` | Assess CI/CD YAML |
+| `POST` | `/assessments/diagram` | Assess a diagram (up to 10 MB) |
+| `GET` | `/assessments` | List assessments |
+| `GET` | `/assessments/{id}` | Get one assessment |
+| `POST` | `/workflows` | Create a workflow |
+| `POST` | `/workflows/import` | Import a workflow JSON file |
+| `GET` | `/workflows` | List workflows |
+| `GET` | `/workflows/{id}` | Get one workflow |
+| `POST` | `/workflows/{id}/analyze` | Run an analysis |
+| `GET` | `/workflows/{id}/analysis` | Get the latest analysis |
+| `POST` | `/workflows/{id}/what-if` | Simulate changes in memory |
+| `POST` | `/workflows/{id}/decision` | Record a reviewer decision |
+| `GET` | `/reports/{analysis_id}` | Export JSON, or Markdown with `?format=md` |
+| `GET` | `/reports/{analysis_id}/pdf` | Download the PDF report |
+| `GET` | `/audit` | List audit events |
+
+## Development
 
 ```text
-============================== test session starts ==============================
-collected 70 items
-
-tests/test_api.py::test_health_check_endpoint PASSED                     [  1%]
-tests/test_api.py::test_create_workflow_valid PASSED                     [  2%]
-tests/test_api.py::test_what_if_simulation_never_mutates_workflow PASSED [ 10%]
-tests/test_assessments.py::test_native_secret_scanner PASSED             [ 18%]
-tests/test_assessments.py::test_native_dependency_scanner PASSED         [ 20%]
-tests/test_assessments.py::test_native_docker_scanner PASSED             [ 21%]
-tests/test_assessments.py::test_pdf_report_generation PASSED             [ 22%]
-tests/test_rules.py::test_registry_has_10_rules PASSED                   [ 34%]
-tests/test_scoring.py::test_canonical_regression_score PASSED            [ 84%]
-tests/test_validators.py::test_graph_detects_cyclic_dependency PASSED    [ 94%]
-...
-====================== 70 passed, 0 failed in 19.5s =============================
+backend/app/
+  api/          HTTP endpoints
+  core/         Graph, rules, scoring and data contracts
+  ingestion/    GitHub, ZIP, CI/CD and diagram parsers
+  scanners/     Native scanners and external tool adapters
+  services/     Analysis, assessment, diagrams and guidance
+  agents/ llm/  Advisory reviewers and AI providers
+  reporting/    PDF reports
+  db/           Models and sessions
+backend/tests/  Automated tests
+frontend/src/   React application
+data/           Scoring policy and sample workflows
+docs/           Architecture, decisions, walkthrough and images
 ```
 
----
+Run the checks before you submit a change:
 
-## 📡 API Reference
+```bash
+cd backend
+pytest
+ruff check app tests
+mypy app
 
-| Method | Endpoint | Description |
-|:---:|:---|:---|
-| `GET` | `/health` | Returns service status, active LLM provider, and scanner readiness. |
-| `POST` | `/assessments/github` | Clones and inspects any GitHub repository URL. |
-| `POST` | `/assessments/zip` | Ingests an uploaded project ZIP archive safely. |
-| `POST` | `/assessments/cicd` | Analyzes CI/CD pipeline YAML content. |
-| `POST` | `/assessments/diagram` | Ingests an architecture image (PNG, SVG, JPEG) or PDF design doc. |
-| `GET` | `/assessments` | Lists recent assessments with summary metrics. |
-| `GET` | `/assessments/{id}` | Fetches full assessment details, findings, diagrams, and roadmap. |
-| `GET` | `/assessments/{id}/pdf` | Downloads the executive PDF assurance report. |
-| `POST` | `/workflows` | Creates a new workflow definition. |
-| `GET` | `/workflows` | Lists persisted workflow definitions. |
-| `POST` | `/workflows/{id}/analyze` | Executes deterministic analysis and stores results. |
-| `POST` | `/workflows/{id}/what-if` | Runs in-memory speculative simulation with proposed changes. |
-| `GET` | `/reports/{analysis_id}` | Exports report in JSON or Markdown format. |
-| `POST` | `/audit/decisions` | Records a human reviewer governance sign-off into the audit log. |
-| `GET` | `/audit` | Retrieves the immutable append-only governance audit trail. |
-| `GET` | `/policy` | Returns frozen category weights, penalty points, and thresholds. |
+cd ../frontend
+npm run build
+```
 
----
+## Limitations
 
-## 🔒 Security, Privacy & Governance
+- The API has no authentication. Run it locally or behind your own access control.
+- Only public GitHub repositories can be assessed.
+- If a project has no readable CI/CD workflow, an assumed build, test and deploy pipeline is analysed and labelled as an assumption.
+- Reading PNG and JPEG diagrams requires Gemini. Without it, the result is based on an assumed pipeline and labelled that way.
+- Results are based on static analysis. They do not prove that a deployment will succeed.
 
-- **Zero Secret Exposure**: `.env` files, credentials, and API keys are strictly excluded via `.gitignore`.
-- **Zip-Slip Safe Extraction**: Archives are validated against path traversal before extraction.
-- **Append-Only Audit Trail**: Every analysis and human review decision is recorded with timestamps, actor IDs, and immutable snapshots.
-- **Isolated LLM Execution**: Even when configured with cloud models like Gemini, LLM failures or timeouts will never compromise deterministic scoring or fail pipeline evaluations.
+## License
 
----
-
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

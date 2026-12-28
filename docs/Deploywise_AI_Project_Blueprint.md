@@ -297,7 +297,6 @@ works. Keep dependencies minimal and ask before adding new ones.
 # 6. Repository structure
       deploywise-ai/
 
-   ├── CLAUDE.md
    ├── README.md
    ├── docker-compose.yml
    ├── docs/
@@ -895,7 +894,7 @@ trying to finish every agent.
 
 Phase 0 — Setup and contracts
 Target: Days 1–2
-- Create repository, folder structure, CLAUDE.md, ruff, pytest, and pre-commit.
+- Create repository, folder structure, ruff, pytest, and pre-commit.
 - Write Pydantic schemas and policy YAML; create the six sample workflow files.
 - Sketch the core screens before frontend coding.
 - Freeze contracts and tag the repository contracts-v1.

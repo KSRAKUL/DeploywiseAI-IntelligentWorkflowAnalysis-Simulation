@@ -12,7 +12,6 @@ from app.core.schemas import (
     Stage,
     StageType,
     WorkflowInput,
-    WorkflowMetadata,
 )
 from app.llm.fake import FakeLLM
 

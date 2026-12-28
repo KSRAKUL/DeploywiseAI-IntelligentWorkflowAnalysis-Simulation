@@ -4,15 +4,19 @@ Clones public/authorized repositories with commit SHA pinning, depth=1, timeouts
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from app.ingestion.workspace import remove_workspace
+
 _SAFE_GIT_URL = re.compile(r"^(https?://|git@)[a-zA-Z0-9_\-\./:\+]+$")
 MAX_REPO_CLONE_TIMEOUT_SECONDS = 45
+
+logger = logging.getLogger(__name__)
 
 
 class GitRepoIngestor:
@@ -39,6 +43,8 @@ class GitRepoIngestor:
 
         cmd = [
             "git",
+            "-c",
+            "core.symlinks=false",  # links in an untrusted repo must not point the scanners elsewhere
             "clone",
             "--depth",
             "1",
@@ -46,7 +52,7 @@ class GitRepoIngestor:
         ]
         if branch_or_tag:
             cmd.extend(["--branch", branch_or_tag])
-        cmd.extend([clean_url, str(target_dir)])
+        cmd.extend(["--", clean_url, str(target_dir)])
 
         try:
             # Run git clone with timeout
@@ -56,9 +62,17 @@ class GitRepoIngestor:
                 text=True,
                 timeout=self.timeout_seconds,
                 check=False,
+                stdin=subprocess.DEVNULL,
+                # Private or missing repositories must fail instead of prompting for a login
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"},
             )
             if proc.returncode != 0:
-                raise RuntimeError(f"Git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
+                # Git's own output contains server paths, so it goes to the log, not the client
+                logger.warning("Clone of %s failed: %s", clean_url, proc.stderr.strip())
+                raise RuntimeError(
+                    f"Could not clone {clean_url}. Check that the repository is public and the "
+                    "branch or tag exists."
+                )
 
             # Resolve HEAD commit SHA
             sha_proc = subprocess.run(
@@ -84,16 +98,14 @@ class GitRepoIngestor:
 
             return target_dir, commit_sha, branch
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             self.cleanup(target_dir)
-            raise TimeoutError(f"Git clone timed out after {self.timeout_seconds}s for {clean_url}")
+            raise TimeoutError(f"Git clone timed out after {self.timeout_seconds}s for {clean_url}") from exc
         except Exception:
             self.cleanup(target_dir)
             raise
 
     @staticmethod
     def cleanup(dir_path: Path | str) -> None:
-        """Safely delete cloned workspace."""
-        path = Path(dir_path)
-        if path.exists():
-            shutil.rmtree(path, ignore_errors=True)
+        """Delete the cloned workspace."""
+        remove_workspace(dir_path)

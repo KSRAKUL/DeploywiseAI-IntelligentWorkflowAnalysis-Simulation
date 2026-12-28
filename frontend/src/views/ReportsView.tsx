@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { AnalysisResult, WorkflowSummary } from "../types";
-import { FileText, Download, Code, CheckCircle, AlertTriangle } from "lucide-react";
+import { FileText, Download, Code, AlertTriangle } from "lucide-react";
 
 export const ReportsView: React.FC = () => {
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
@@ -45,13 +45,18 @@ export const ReportsView: React.FC = () => {
     }
   };
 
-  const handleDownload = (format: "json" | "md") => {
+  const handleDownload = async (format: "json" | "md") => {
     if (!analysis) return;
     let content = "";
     let filename = `deploywise-report-${analysis.analysis_id.slice(0, 8)}`;
 
     if (format === "json") {
-      content = JSON.stringify(analysis, null, 2);
+      try {
+        content = JSON.stringify(await api.getReportJson(analysis.analysis_id), null, 2);
+      } catch (err: any) {
+        setError(err.message);
+        return;
+      }
       filename += ".json";
     } else {
       content = markdownReport;
@@ -71,9 +76,9 @@ export const ReportsView: React.FC = () => {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Executive Risk Reports</h1>
+          <h1 className="page-title">Reports</h1>
           <p className="page-description">
-            Audit-ready, exportable compliance and governance reports with policy and ruleset versions.
+            Export any analysis as PDF, Markdown or JSON, including the policy and rule set versions used.
           </p>
         </div>
         {analysis && (
@@ -95,7 +100,7 @@ export const ReportsView: React.FC = () => {
       <div className="card" style={{ marginBottom: 20, padding: "14px 20px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text-secondary)" }}>
-            Select Target Workflow:
+            Workflow
           </label>
           <select
             value={selectedWfId}
@@ -123,15 +128,19 @@ export const ReportsView: React.FC = () => {
         <div style={{ padding: 40, textAlign: "center", color: "var(--text-secondary)" }}>
           Loading analysis report...
         </div>
+      ) : !analysis ? (
+        <div className="card" style={{ padding: 40, textAlign: "center", color: "var(--text-secondary)" }}>
+          No reports yet. Analyze a workflow first.
+        </div>
       ) : (
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, borderBottom: "1px solid var(--border)", paddingBottom: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <FileText size={18} color="var(--accent)" />
-              <span style={{ fontWeight: 700, fontSize: 14 }}>Markdown Audit Report Preview</span>
+              <span style={{ fontWeight: 700, fontSize: 14 }}>Report preview</span>
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Analysis ID: {analysis?.analysis_id}
+              Analysis ID: {analysis.analysis_id}
             </div>
           </div>
 

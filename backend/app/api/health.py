@@ -13,7 +13,7 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 
 @router.get("")
-async def health(db: AsyncSession = Depends(get_session)) -> dict:
+async def health(db: AsyncSession = Depends(get_session, scope="function")) -> dict:
     """Return backend, LLM provider, and database status. Never exposes credentials."""
     # LLM provider check
     llm_status = "unknown"

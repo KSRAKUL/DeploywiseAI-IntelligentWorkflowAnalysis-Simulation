@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { api } from "../lib/api";
+import { diffStages, remediateStages } from "../lib/remediation";
 import { Stage, StageType, WorkflowInput } from "../types";
 import { GraphCanvas } from "../components/GraphCanvas";
 import {
@@ -14,8 +15,6 @@ import {
   Link,
   Layers,
   CheckCircle2,
-  Play,
-  HelpCircle,
 } from "lucide-react";
 
 interface WorkflowBuilderViewProps {
@@ -45,14 +44,14 @@ const BLUEPRINTS: Record<string, { name: string; description: string; stages: St
     stages: [
       { id: "build", name: "Build Artifact & Bundle", type: "build", owner: "platform-team", depends_on: [] },
       { id: "unit_test", name: "Automated Unit Test Suite", type: "unit_test", owner: "qa-team", depends_on: ["build"] },
-      { id: "dependency_check", name: "Snyk / Trivy Dependency Check", type: "dependency_check", owner: "sec-team", depends_on: ["build"] },
-      { id: "security_scan", name: "SonarQube & SAST Vulnerability Scan", type: "security_scan", owner: "sec-team", depends_on: ["unit_test", "dependency_check"] },
+      { id: "dependency_check", name: "Dependency Check", type: "dependency_check", owner: "sec-team", depends_on: ["build"] },
+      { id: "security_scan", name: "Static Security Scan", type: "security_scan", owner: "sec-team", depends_on: ["unit_test", "dependency_check"] },
       { id: "staging_deploy", name: "Deploy to Pre-Prod Staging", type: "staging_deploy", owner: "ops-team", depends_on: ["security_scan"] },
       { id: "staging_validation", name: "Staging Smoke & E2E Health Verification", type: "staging_validation", owner: "qa-team", depends_on: ["staging_deploy"] },
       { id: "approval", name: "Release Governance Approval Gate", type: "approval", owner: "release-manager", depends_on: ["staging_validation"] },
       { id: "rollback_plan", name: "Automated Canary Rollback Guard", type: "rollback_plan", owner: "sre-team", depends_on: ["approval"] },
       { id: "deploy_production", name: "Blue-Green Deploy to Production", type: "deploy_production", owner: "deploy-team", depends_on: ["rollback_plan"] },
-      { id: "monitoring_check", name: "Datadog / Prometheus Post-Deploy Health Check", type: "monitoring_check", owner: "sre-team", depends_on: ["deploy_production"] },
+      { id: "monitoring_check", name: "Post-Deploy Health Check", type: "monitoring_check", owner: "sre-team", depends_on: ["deploy_production"] },
     ],
   },
   microservice: {
@@ -83,8 +82,8 @@ const BLUEPRINTS: Record<string, { name: string; description: string; stages: St
     ],
   },
   minimal: {
-    name: "Clean Verified Production Baseline",
-    description: "Lean, passing pipeline meeting standard safety criteria.",
+    name: "Minimal Production Baseline",
+    description: "Shorter pipeline that passes with one open finding: staging is not validated (R10).",
     stages: [
       { id: "build", name: "Build Artifact", type: "build", owner: "platform-team", depends_on: [] },
       { id: "unit_test", name: "Unit Tests", type: "unit_test", owner: "qa-team", depends_on: ["build"] },
@@ -109,17 +108,15 @@ const BLUEPRINTS: Record<string, { name: string; description: string; stages: St
 export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavigate }) => {
   const [name, setName] = useState("Enterprise Software Delivery Pipeline");
   const [environment, setEnvironment] = useState<any>("production");
-  const [changeType, setChangeType] = useState<any>("standard");
   const [blastRadius, setBlastRadius] = useState<any>("medium");
   const [dependenciesChanged, setDependenciesChanged] = useState(false);
 
   // Active stages
   const [stages, setStages] = useState<Stage[]>(BLUEPRINTS.devsecops.stages);
 
-  // AI prompt state
-  const [aiPrompt, setAiPrompt] = useState("");
-  const [aiGenerating, setAiGenerating] = useState(false);
-  const [aiSuccessMsg, setAiSuccessMsg] = useState<string | null>(null);
+  // Text description state
+  const [description, setDescription] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
 
   // Manual stage input (secondary for edge-case fine-tuning)
   const [newStageId, setNewStageId] = useState("");
@@ -131,27 +128,30 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // 1-Click Load Blueprint
+  const showMessage = (text: string) => {
+    setMessage(text);
+    setTimeout(() => setMessage(null), 4000);
+  };
+
+  // Load a template
   const handleLoadBlueprint = (key: string) => {
     const bp = BLUEPRINTS[key];
     if (!bp) return;
     setName(bp.name);
     setStages(bp.stages);
     setError(null);
-    setAiSuccessMsg(`Loaded blueprint: "${bp.name}" with ${bp.stages.length} verified stages.`);
-    setTimeout(() => setAiSuccessMsg(null), 3500);
+    showMessage(`Loaded blueprint: "${bp.name}" with ${bp.stages.length} stages.`);
   };
 
-  // AI Natural Language Synthesis Engine
-  const handleAiSynthesize = () => {
-    if (!aiPrompt.trim()) {
-      setError("Please describe the target pipeline architecture to synthesize.");
+  // Build stages from keywords in the description (no AI model is called)
+  const handleGenerate = () => {
+    if (!description.trim()) {
+      setError("Describe the pipeline first.");
       return;
     }
-    setAiGenerating(true);
     setError(null);
 
-    const text = aiPrompt.toLowerCase();
+    const text = description.toLowerCase();
     const synthStages: Stage[] = [];
 
     // 1. Build
@@ -180,7 +180,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
     }
 
     // 3. Dependency Check
-    if (text.includes("snyk") || text.includes("dependency") || text.includes("dep") || text.includes("audit") || text.includes("security")) {
+    if (text.includes("snyk") || text.includes("dependency") || text.includes("audit") || text.includes("security")) {
       synthStages.push({
         id: "dependency_check",
         name: "Dependency Vulnerability Audit",
@@ -265,13 +265,9 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
       depends_on: ["deploy_production"],
     });
 
-    setTimeout(() => {
-      setStages(synthStages);
-      setName(`AI-Synthesized: ${aiPrompt.slice(0, 40)}...`);
-      setAiGenerating(false);
-      setAiSuccessMsg(`Synthesized ${synthStages.length} pipeline stages with optimal topological dependency ordering.`);
-      setTimeout(() => setAiSuccessMsg(null), 4000);
-    }, 400);
+    setStages(synthStages);
+    setName(description.trim().slice(0, 80));
+    showMessage(`Generated ${synthStages.length} stages from the description.`);
   };
 
   // Auto-Wire Linear Dependencies
@@ -282,89 +278,19 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
       depends_on: idx === 0 ? [] : [stages[idx - 1].id],
     }));
     setStages(wired);
-    setAiSuccessMsg("Auto-wired all stages into a clean linear DAG.");
-    setTimeout(() => setAiSuccessMsg(null), 3000);
+    showMessage("Each stage now depends on the one before it.");
   };
 
-  // Auto-Inject Missing Safety Gates
+  // Add Missing Safety Gates
   const handleAutoInjectSafetyGates = () => {
-    const existingTypes = new Set(stages.map(s => s.type));
-    const newStages = [...stages];
-    const buildStage = stages.find(s => s.type === "build") || stages[0];
-    const prodStage = stages.find(s => s.type === "deploy_production");
-
-    // 1. Add unit test if missing
-    if (!existingTypes.has("unit_test") && !existingTypes.has("integration_test") && buildStage) {
-      newStages.splice(1, 0, {
-        id: "auto_unit_tests",
-        name: "Automated Unit Tests",
-        type: "unit_test",
-        owner: "qa-team",
-        depends_on: [buildStage.id],
-      });
-    }
-
-    // 2. Add security scan if missing
-    if (!existingTypes.has("security_scan")) {
-      const priorStage = newStages.find(s => s.type === "unit_test") || buildStage;
-      newStages.splice(2, 0, {
-        id: "auto_security_scan",
-        name: "Security Vulnerability Scan",
-        type: "security_scan",
-        owner: "sec-team",
-        depends_on: priorStage ? [priorStage.id] : [],
-      });
-    }
-
-    // 3. Add approval gate before prod
-    if (!existingTypes.has("approval") && prodStage) {
-      const prodIdx = newStages.findIndex(s => s.id === prodStage.id);
-      const prevId = prodStage.depends_on[0] || (prodIdx > 0 ? newStages[prodIdx - 1].id : "build");
-      const approvalStage: Stage = {
-        id: "auto_approval_gate",
-        name: "Release Governance Approval Gate",
-        type: "approval",
-        owner: "release-manager",
-        depends_on: [prevId],
-      };
-      newStages.splice(prodIdx, 0, approvalStage);
-      prodStage.depends_on = ["auto_approval_gate"];
-    }
-
-    // 4. Add rollback plan if missing
-    if (!existingTypes.has("rollback_plan") && prodStage) {
-      const prodIdx = newStages.findIndex(s => s.id === prodStage.id);
-      const prevId = prodStage.depends_on[0] || (prodIdx > 0 ? newStages[prodIdx - 1].id : "build");
-      const rollbackStage: Stage = {
-        id: "auto_rollback_plan",
-        name: "Automated Canary Rollback Guard",
-        type: "rollback_plan",
-        owner: "sre-team",
-        depends_on: [prevId],
-      };
-      newStages.splice(prodIdx, 0, rollbackStage);
-      prodStage.depends_on = ["auto_rollback_plan"];
-    }
-
-    // 5. Add monitoring check after prod
-    if (!existingTypes.has("monitoring_check") && prodStage) {
-      newStages.push({
-        id: "auto_monitoring_check",
-        name: "Post-Deployment Canary Health Probe",
-        type: "monitoring_check",
-        owner: "sre-team",
-        depends_on: [prodStage.id],
-      });
-    }
-
-    // 6. Fix unowned prod
-    if (prodStage && !prodStage.owner) {
-      prodStage.owner = "platform-ops@company.com";
-    }
-
-    setStages(newStages);
-    setAiSuccessMsg("Auto-injected missing safety gates (Tests, Security Scans, Approvals, Rollback, and Monitoring).");
-    setTimeout(() => setAiSuccessMsg(null), 3500);
+    const updated = remediateStages(stages, { dependenciesChanged });
+    const changes = diffStages(stages, updated).length;
+    setStages(updated);
+    showMessage(
+      changes === 0
+        ? "Every required safety gate is already in place."
+        : `Applied ${changes} changes. Confirm the suggested stage owners before saving.`
+    );
   };
 
   // Manual Add Stage
@@ -440,7 +366,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
         name: name.trim(),
         schema_version: "1.0",
         environment,
-        change_type: changeType,
+        change_type: "standard",
         metadata: {
           blast_radius: blastRadius,
           dependencies_changed: dependenciesChanged,
@@ -479,9 +405,9 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
           >
             <ArrowLeft size={13} /> Back to Workflows
           </button>
-          <h1 className="page-title">Automated Workflow DAG Builder</h1>
+          <h1 className="page-title">Workflow Builder</h1>
           <p className="page-description">
-            Design, synthesize, and auto-compose delivery pipelines with automated safety gate injection.
+            Start from a template or a short description, then adjust the stages.
           </p>
         </div>
         <div style={{ display: "flex", gap: 10 }}>
@@ -511,7 +437,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
         </div>
       )}
 
-      {aiSuccessMsg && (
+      {message && (
         <div
           style={{
             backgroundColor: "#F0FDF4",
@@ -527,11 +453,11 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
           }}
         >
           <CheckCircle2 size={16} />
-          <span>{aiSuccessMsg}</span>
+          <span>{message}</span>
         </div>
       )}
 
-      {/* SECTION 1: AI Prompt Pipeline Synthesizer */}
+      {/* SECTION 1: Generate from a description */}
       <div
         className="card"
         style={{
@@ -542,23 +468,20 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
           <Sparkles size={18} color="var(--accent)" />
           <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>
-            AI Pipeline Synthesizer (Auto-Build Architecture)
+            Generate from a Description
           </h2>
-          <span className="badge" style={{ background: "rgba(37, 99, 235, 0.1)", color: "var(--accent)" }}>
-            Zero-Manual Filling
-          </span>
         </div>
         <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>
-          Describe your application stack, tech stack, and deployment targets. Deploywise AI will automatically synthesize the full DAG with safety gates and dependencies.
+          Stages are chosen from keywords such as "docker", "pytest", "security", "staging" or "kubernetes".
         </p>
 
         <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
           <input
             type="text"
             placeholder="e.g. Docker microservice with Jest unit tests, SonarQube SAST, staging deployment, approval gate, and production K8s"
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAiSynthesize()}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleGenerate()}
             style={{
               flex: 1,
               padding: "9px 14px",
@@ -569,17 +492,16 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
           />
           <button
             className="btn btn-primary"
-            onClick={handleAiSynthesize}
-            disabled={aiGenerating}
+            onClick={handleGenerate}
             style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}
           >
-            <Wand2 size={15} /> {aiGenerating ? "Synthesizing..." : "⚡ Synthesize Architecture with AI"}
+            <Wand2 size={15} /> Generate Stages
           </button>
         </div>
 
         {/* Quick Suggestion Chips */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-          <span style={{ color: "var(--text-muted)" }}>Try quick prompts:</span>
+          <span style={{ color: "var(--text-muted)" }}>Examples:</span>
           {[
             "FastAPI Python service with PyTest, Snyk, and AWS ECS",
             "Next.js frontend with ESLint, Jest, and Vercel preview",
@@ -589,7 +511,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
               key={i}
               type="button"
               onClick={() => {
-                setAiPrompt(promptText);
+                setDescription(promptText);
               }}
               style={{
                 background: "var(--card-bg, #ffffff)",
@@ -607,13 +529,13 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
         </div>
       </div>
 
-      {/* SECTION 2: 1-Click Production Blueprints & Automation Actions */}
+      {/* SECTION 2: Templates and actions */}
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Layers size={18} color="var(--accent)" />
             <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>
-              1-Click Verified Architecture Blueprints
+              Templates
             </h3>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -623,7 +545,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
               onClick={handleAutoWireLinear}
               title="Automatically sets stage dependencies sequentially [0] -> [1] -> [2]"
             >
-              <Link size={13} /> Auto-Wire Linear DAG
+              <Link size={13} /> Chain Stages in Order
             </button>
             <button
               type="button"
@@ -632,7 +554,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
               title="Detects missing security, testing, approval, or rollback stages and injects them"
               style={{ color: "var(--accent)", borderColor: "var(--accent)" }}
             >
-              <ShieldCheck size={13} /> Auto-Inject Missing Safety Gates
+              <ShieldCheck size={13} /> Add Missing Safety Gates
             </button>
           </div>
         </div>
@@ -670,7 +592,7 @@ export const WorkflowBuilderView: React.FC<WorkflowBuilderViewProps> = ({ onNavi
             Pipeline Topology Preview ({stages.length} Stages)
           </h3>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            Live in-memory DAG validation active
+            Updates as you edit
           </span>
         </div>
         <GraphCanvas stages={stages} />

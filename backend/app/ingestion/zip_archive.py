@@ -4,11 +4,13 @@ Enforces Zip-Slip protection, archive bomb size caps, file count limits, and sym
 """
 from __future__ import annotations
 
-import os
+import io
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+
+from app.ingestion.workspace import remove_workspace
 
 MAX_UNCOMPRESSED_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 MAX_ARCHIVE_FILE_COUNT = 5000
@@ -35,7 +37,6 @@ class SafeZipExtractor:
 
         try:
             if isinstance(zip_path_or_bytes, bytes):
-                import io
                 zfile = zipfile.ZipFile(io.BytesIO(zip_path_or_bytes))
             else:
                 zfile = zipfile.ZipFile(zip_path_or_bytes)
@@ -59,11 +60,11 @@ class SafeZipExtractor:
                     dest_path = (target_resolved / info.filename).resolve()
 
                     # Zip-Slip check: must be strictly inside target_resolved
-                    if not str(dest_path).startswith(str(target_resolved)):
+                    if not dest_path.is_relative_to(target_resolved):
                         raise ValueError(f"Illegal path traversal detected in archive: {info.filename}")
 
                     # Reject symlinks targeting outside
-                    is_symlink = (info.external_attr >> 16) & 0o120000 == 0o120000
+                    is_symlink = (info.external_attr >> 16) & 0o170000 == 0o120000
                     if is_symlink:
                         # Skip or disallow symlinks
                         continue
@@ -79,13 +80,10 @@ class SafeZipExtractor:
             return target_resolved
         except Exception:
             # Clean up on failure
-            if target_resolved.exists():
-                shutil.rmtree(target_resolved, ignore_errors=True)
+            remove_workspace(target_resolved)
             raise
 
     @staticmethod
     def cleanup(dir_path: Path | str) -> None:
-        """Safely delete an extracted workspace."""
-        path = Path(dir_path)
-        if path.exists() and path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
+        """Delete the extracted workspace."""
+        remove_workspace(dir_path)

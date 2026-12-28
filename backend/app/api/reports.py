@@ -1,321 +1,165 @@
 """Reports & Policy API Routers — Deploywise AI."""
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.policy import get_default_policy
-from app.db.models import AnalysisModel, FindingModel, WorkflowModel
+from app.core.timeutils import iso_utc
+from app.db.models import AnalysisModel, WorkflowModel
+from app.db.repository import finding_to_dict, get_findings
 from app.db.session import get_session
 from app.reporting.pdf_generator import generate_assessment_pdf
+from app.services.assessment_reader import load_assessment
 
 reports_router = APIRouter(prefix="/reports", tags=["reports"])
 policy_router = APIRouter(prefix="/policy", tags=["policy"])
 
 
-@reports_router.get("/{analysis_id}")
+def _not_found(analysis_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"error": {"code": "NOT_FOUND", "message": f"Analysis '{analysis_id}' not found"}},
+    )
+
+
+@reports_router.get("/{analysis_id}", response_model=None)
 async def get_report(
     analysis_id: str,
     format: str = Query(default="json", pattern="^(json|md)$"),
-    db: AsyncSession = Depends(get_session),
-):
+    db: AsyncSession = Depends(get_session, scope="function"),
+) -> dict[str, Any] | PlainTextResponse:
     """Export analysis report in JSON or Markdown format."""
     analysis = await db.get(AnalysisModel, analysis_id)
     if not analysis:
-        raise HTTPException(status_code=404, detail={"error": {"code": "NOT_FOUND", "message": f"Analysis '{analysis_id}' not found"}})
+        raise _not_found(analysis_id)
 
-    findings_stmt = select(FindingModel).where(FindingModel.analysis_id == analysis_id)
-    findings_result = await db.execute(findings_stmt)
-    findings = findings_result.scalars().all()
-
-    wf = await db.get(WorkflowModel, analysis.workflow_id)
-    project_name = wf.name if wf else "Software Delivery Workflow"
-
-    rule_findings = [f for f in findings if f.source == "rule"]
-    scanner_findings = [f for f in findings if f.source == "scanner"]
-    agent_findings = [f for f in findings if f.source == "agent"]
-
+    findings = [finding_to_dict(f) for f in await get_findings(db, analysis_id)]
+    workflow = await db.get(WorkflowModel, analysis.workflow_id)
+    report = {
+        "report_version": "2.0",
+        "analysis_id": analysis.id,
+        "project_name": workflow.name if workflow else "Software Delivery Workflow",
+        "workflow_id": analysis.workflow_id,
+        "policy_version": analysis.policy_version,
+        "rule_set_version": analysis.rule_set_version,
+        "risk_score": analysis.score,
+        "assurance_score": 100 - analysis.score,
+        "verdict": analysis.verdict,
+        "is_blocked": analysis.is_blocked,
+        "status": analysis.status,
+        "category_scores": analysis.category_scores or [],
+        "findings_summary": {
+            "total": len(findings),
+            "rule_based": sum(1 for f in findings if f["source"] == "rule"),
+            "scanner_based": sum(1 for f in findings if f["source"] == "scanner"),
+            "advisory": sum(1 for f in findings if f["source"] == "agent"),
+            "blocking": sum(1 for f in findings if f["blocking"]),
+        },
+        "findings": findings,
+        "completed_at": iso_utc(analysis.completed_at),
+        "created_at": iso_utc(analysis.created_at),
+    }
     if format == "json":
-        return {
-            "report_version": "2.0",
-            "analysis_id": analysis.id,
-            "project_name": project_name,
-            "workflow_id": analysis.workflow_id,
-            "policy_version": analysis.policy_version,
-            "rule_set_version": analysis.rule_set_version,
-            "risk_score": analysis.score,
-            "verdict": analysis.verdict,
-            "is_blocked": analysis.is_blocked,
-            "status": analysis.status,
-            "category_scores": analysis.category_scores,
-            "findings_summary": {
-                "total": len(findings),
-                "rule_based": len(rule_findings),
-                "scanner_based": len(scanner_findings),
-                "advisory": len(agent_findings),
-                "blocking": sum(1 for f in findings if f.blocking),
-            },
-            "findings": [
-                {
-                    "finding_id": f.finding_id,
-                    "source": f.source,
-                    "rule_id": f.rule_id,
-                    "severity": f.severity,
-                    "blocking": f.blocking,
-                    "advisory": f.advisory,
-                    "category": f.category,
-                    "stage_ids": f.stage_ids,
-                    "title": f.title,
-                    "evidence": f.evidence,
-                    "why_it_matters": f.why_it_matters,
-                    "recommended_fix": f.recommended_fix,
-                    "verification_criteria": f.verification_criteria,
-                    "confidence": f.confidence,
-                }
-                for f in findings
-            ],
-            "completed_at": analysis.completed_at.isoformat() if analysis.completed_at else None,
-            "created_at": analysis.created_at.isoformat() if analysis.created_at else None,
-        }
+        return report
+    return PlainTextResponse(_render_markdown(report), media_type="text/markdown")
 
-    # Markdown report
-    verdict_emoji = {
-        "BLOCKED": "🔴",
-        "HIGH_RISK": "🟠",
-        "NEEDS_REVIEW": "🟡",
-        "PASS": "🟢",
-        "INSUFFICIENT_EVIDENCE": "⚪",
-    }.get(analysis.verdict, "⚪")
 
-    severity_emoji = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢"}
-
+def _render_markdown(report: dict[str, Any]) -> str:
+    """Render the JSON report as Markdown."""
+    summary = report["findings_summary"]
     lines = [
-        f"# Deploywise AI — Project Assessment Report",
-        f"",
-        f"> **Assessment ID:** `{analysis.id}`",
-        f"> **Project:** {project_name}",
-        f"> **Completed:** {analysis.completed_at.isoformat() if analysis.completed_at else 'N/A'}",
-        f"",
-        f"---",
-        f"",
-        f"## Executive Summary",
-        f"",
-        f"| Metric | Value |",
-        f"|--------|-------|",
-        f"| **Risk Score** | {analysis.score} / 100 |",
-        f"| **Verdict** | {verdict_emoji} {analysis.verdict} |",
-        f"| **Release Blocked** | {'⛔ Yes' if analysis.is_blocked else '✅ No'} |",
-        f"| **Policy Version** | `{analysis.policy_version}` |",
-        f"| **Rule Set Version** | `{analysis.rule_set_version}` |",
-        f"| **Total Findings** | {len(findings)} ({len(rule_findings)} rule, {len(scanner_findings)} scanner, {len(agent_findings)} advisory) |",
-        f"| **Blocking Findings** | {sum(1 for f in findings if f.blocking)} |",
-        f"",
-        f"> ### 💡 Developer Guidance",
-        f"> **Progress starts with visibility.** Resolve mandatory release blockers first to guarantee safe deployment.",
-        f"> Focus on verified security controls, automated test coverage, and continuous monitoring.",
-        f"",
-        f"## Risk Category Breakdown",
-        f"",
-        f"| Category | Raw Score | Weight | Weighted Score | Violations |",
-        f"|----------|-----------|--------|----------------|------------|",
+        "# Deploywise AI — Project Assessment Report",
+        "",
+        f"> **Assessment ID:** `{report['analysis_id']}`",
+        ">",
+        f"> **Project:** {report['project_name']}",
+        ">",
+        f"> **Completed:** {report['completed_at'] or 'N/A'}",
+        "",
+        "## Executive Summary",
+        "",
+        "| Metric | Value |",
+        "|--------|-------|",
+        f"| **Verdict** | {report['verdict'].replace('_', ' ')} |",
+        f"| **Release Blocked** | {'Yes' if report['is_blocked'] else 'No'} |",
+        f"| **Assurance Score** | {report['assurance_score']:g} / 100 |",
+        f"| **Risk Score** | {report['risk_score']:g} / 100 |",
+        f"| **Total Findings** | {summary['total']} ({summary['rule_based']} rule, "
+        f"{summary['scanner_based']} scanner, {summary['advisory']} advisory) |",
+        f"| **Blocking Findings** | {summary['blocking']} |",
+        "",
+        "## Risk Category Breakdown",
+        "",
+        "| Category | Raw Score | Weight | Weighted Score | Violations |",
+        "|----------|-----------|--------|----------------|------------|",
     ]
-
-    for cs in (analysis.category_scores or []):
+    for cs in report["category_scores"]:
         lines.append(
             f"| {cs.get('category', '').title()} | {cs.get('raw_score', 0):.1f} | "
             f"{cs.get('weight', 0) * 100:.0f}% | {cs.get('weighted_score', 0):.2f} pts | "
             f"{cs.get('finding_count', 0)} |"
         )
 
-    lines += [
-        f"",
-        f"> ⚠️ Advisory agent observations never contribute to raw category points or the final numeric score.",
-        f"",
-        f"---",
-        f"",
-        f"## Deterministic Rule Findings ({len(rule_findings)})",
-        f"",
+    sections = [
+        ("rule", "Deterministic Rule Findings", "No deterministic rule violations identified."),
+        ("scanner", "Scanner Findings", None),
+        ("agent", "Advisory Observations", None),
     ]
-
-    if not rule_findings:
-        lines.append("*No deterministic rule violations identified.*")
-    else:
-        for f in rule_findings:
-            emoji = severity_emoji.get(f.severity, "⚪")
-            blocking_label = " **[BLOCKING]**" if f.blocking else ""
+    for source, heading, empty_text in sections:
+        items = [f for f in report["findings"] if f["source"] == source]
+        if not items and empty_text is None:
+            continue
+        lines += ["", f"## {heading} ({len(items)})", ""]
+        if source == "agent":
+            lines += ["> Advisory only. These never affect the risk score or verdict.", ""]
+        if not items:
+            lines.append(f"*{empty_text}*")
+        for f in items:
+            blocking = " (blocking)" if f["blocking"] else ""
             lines += [
-                f"### {emoji} [{f.rule_id}]{blocking_label} {f.title}",
-                f"",
-                f"| Field | Value |",
-                f"|-------|-------|",
-                f"| **Severity** | {f.severity.upper()} |",
-                f"| **Category** | {f.category.title()} |",
-                f"| **Blocking** | {'Yes ⛔' if f.blocking else 'No'} |",
-                f"| **Affected Stages** | `{', '.join(f.stage_ids) if f.stage_ids else 'N/A'}` |",
-                f"| **Confidence** | {f.confidence} |",
-                f"",
-                f"**Evidence:** {f.evidence}",
-                f"",
-                f"**Why it matters:** {f.why_it_matters}",
-                f"",
-                f"**Recommended fix:** {f.recommended_fix}",
-                f"",
-                f"**Verification:** {f.verification_criteria}",
-                f"",
-                f"---",
-                f"",
+                f"### [{f['rule_id']}] {f['title']}",
+                "",
+                f"- **Severity:** {f['severity'].title()}{blocking}",
+                f"- **Category:** {f['category'].title()}",
             ]
-
-    if scanner_findings:
-        lines += [
-            f"## Scanner Findings ({len(scanner_findings)})",
-            f"",
-        ]
-        for f in scanner_findings:
-            emoji = severity_emoji.get(f.severity, "⚪")
+            if f["stage_ids"]:
+                lines.append(f"- **Affected stages:** `{', '.join(f['stage_ids'])}`")
             lines += [
-                f"### {emoji} [{f.rule_id}] {f.title}",
-                f"",
-                f"- **Severity:** {f.severity.upper()}",
-                f"- **Category:** {f.category.title()}",
-                f"- **Evidence:** {f.evidence}",
-                f"- **Recommended fix:** {f.recommended_fix}",
-                f"",
-            ]
-
-    if agent_findings:
-        lines += [
-            f"## Advisory Agent Observations ({len(agent_findings)})",
-            f"",
-            f"> These observations are advisory only and do **not** affect the risk score or verdict.",
-            f"",
-        ]
-        for f in agent_findings:
-            lines += [
-                f"### 💡 [{f.rule_id}] {f.title}",
-                f"",
-                f"**Evidence:** {f.evidence}",
-                f"",
-                f"**Recommended fix:** {f.recommended_fix}",
-                f"",
+                f"- **Evidence:** {f['evidence']}",
+                f"- **Why it matters:** {f['why_it_matters']}",
+                f"- **Recommended fix:** {f['recommended_fix']}",
+                f"- **Verification:** {f['verification_criteria']}",
+                "",
             ]
 
     lines += [
-        f"---",
-        f"",
-        f"## Reproducibility",
-        f"",
-        f"- **Engine:** Deploywise AI v0.1.0",
-        f"- **Policy Version:** `{analysis.policy_version}`",
-        f"- **Rule Set Version:** `{analysis.rule_set_version}`",
-        f"- **Workflow ID:** `{analysis.workflow_id}`",
-        f"",
-        f"*This report was generated by Deploywise AI deterministic rule engine. "
-        f"AI advisory content (if any) is clearly labeled and does not affect scores.*",
+        "",
+        "## Reproducibility",
+        "",
+        f"- **Policy version:** `{report['policy_version']}`",
+        f"- **Rule set version:** `{report['rule_set_version']}`",
+        f"- **Workflow ID:** `{report['workflow_id']}`",
+        "",
     ]
-
-    return PlainTextResponse("\n".join(lines), media_type="text/markdown")
+    return "\n".join(lines)
 
 
 @reports_router.get("/{analysis_id}/pdf")
 async def download_pdf_report(
     analysis_id: str,
-    db: AsyncSession = Depends(get_session),
+    db: AsyncSession = Depends(get_session, scope="function"),
 ) -> Response:
-    """Generate and download publication-grade PDF assessment report."""
-    analysis = await db.get(AnalysisModel, analysis_id)
-    if not analysis:
-        raise HTTPException(status_code=404, detail={"error": {"code": "NOT_FOUND", "message": f"Analysis '{analysis_id}' not found"}})
+    """Generate and download the PDF assessment report."""
+    payload = await load_assessment(db, analysis_id)
+    if payload is None:
+        raise _not_found(analysis_id)
 
-    findings_stmt = select(FindingModel).where(FindingModel.analysis_id == analysis_id)
-    findings_result = await db.execute(findings_stmt)
-    findings = findings_result.scalars().all()
-
-    wf = await db.get(WorkflowModel, analysis.workflow_id)
-    project_name = wf.name if wf else "Software Delivery Workflow"
-
-    scanner_finding_count = sum(1 for f in findings if f.source == "scanner")
-    total_checks = 10 + len([f for f in findings if f.source == "scanner"])
-
-    # Generate encouragement and diagram comparison if available
-    from app.core.schemas import Verdict
-    from app.services.encouragement import DeveloperEncouragementService
-
-    v_enum = Verdict(analysis.verdict) if analysis.verdict in Verdict._value2member_map_ else Verdict.NEEDS_REVIEW
-    encouragement = DeveloperEncouragementService.generate(
-        verdict=v_enum,
-        is_blocked=analysis.is_blocked,
-        blocking_count=sum(1 for f in findings if f.blocking),
-        findings_count=len(findings),
-        coverage_pct=90.0,
-    )
-
-    diff_items = []
-    from app.db.models import WorkflowVersionModel
-    version_stmt = select(WorkflowVersionModel).where(WorkflowVersionModel.workflow_id == analysis.workflow_id).order_by(WorkflowVersionModel.version_number.desc()).limit(1)
-    version_res = await db.execute(version_stmt)
-    version = version_res.scalar_one_or_none()
-    if version and version.payload:
-        from app.core.schemas import WorkflowInput
-        from app.services.diagram_generator import WorkflowDiagramGenerator
-        try:
-            wf_obj = WorkflowInput.model_validate(version.payload)
-            _, _, diff_items_obj = WorkflowDiagramGenerator.generate_both(wf_obj, [])
-            diff_items = [d.model_dump() for d in diff_items_obj]
-        except Exception:
-            pass
-
-    payload = {
-        "assessment_id": analysis.id,
-        "project_name": project_name,
-        "workflow_id": analysis.workflow_id,
-        "policy_version": analysis.policy_version,
-        "rule_set_version": analysis.rule_set_version,
-        "risk_score": analysis.score,
-        "verdict": analysis.verdict,
-        "is_blocked": analysis.is_blocked,
-        "category_scores": analysis.category_scores,
-        "developer_encouragement": encouragement.model_dump(),
-        "diagram_comparison": diff_items,
-        "evidence_boundaries": [
-            "Inspection Scope: Verified files and pipelines parsed within input workspace.",
-            "Static Verification: Deterministic safety rules and scanners run on detected manifests.",
-            "Runtime Verification: Actual environment secrets and live probe results require production telemetry.",
-        ],
-        "coverage": {
-            "coverage_percentage": 100.0 if not findings else round(
-                (sum(1 for f in findings if f.source != "scanner") / max(total_checks, 1)) * 100, 1
-            ),
-            "executed_checks": total_checks,
-            "total_checks": total_checks,
-        },
-        "findings": [
-            {
-                "finding_id": f.finding_id,
-                "source": f.source,
-                "rule_id": f.rule_id,
-                "severity": f.severity,
-                "blocking": f.blocking,
-                "advisory": f.advisory,
-                "category": f.category,
-                "stage_ids": f.stage_ids,
-                "title": f.title,
-                "evidence": f.evidence,
-                "why_it_matters": f.why_it_matters,
-                "recommended_fix": f.recommended_fix,
-                "verification_criteria": f.verification_criteria,
-            }
-            for f in findings
-        ],
-    }
-
-    try:
-        pdf_bytes = generate_assessment_pdf(payload)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail={"error": {"code": "PDF_GENERATION_FAILED", "message": str(exc)}})
-
+    pdf_bytes = await asyncio.to_thread(generate_assessment_pdf, payload)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

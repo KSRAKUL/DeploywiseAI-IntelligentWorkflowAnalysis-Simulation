@@ -14,7 +14,6 @@ import {
   Image as ImageIcon,
   CheckCircle2,
   Loader2,
-  ExternalLink,
 } from "lucide-react";
 
 interface WorkflowsViewProps {
@@ -78,7 +77,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
       setIntakeError(null);
       setIntakeSuccess("Cloning repository, discovering architecture, and running security scanners...");
       const res = await api.assessGitHub(githubUrl.trim(), githubBranch.trim() || undefined);
-      setIntakeSuccess(`Assessment completed for ${res.project_name}! Redirecting to results...`);
+      setIntakeSuccess(`Assessment completed for ${res.project_name}. Opening results...`);
       await loadWorkflows();
       if (onAssessmentComplete) {
         onAssessmentComplete(res);
@@ -86,6 +85,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
         onNavigate("analysis", res.workflow_id);
       }
     } catch (err: any) {
+      setIntakeSuccess(null);
       setIntakeError(err.message);
     } finally {
       setSubmitting(false);
@@ -104,7 +104,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
       setIntakeError(null);
       setIntakeSuccess("Extracting archive safely, inspecting files, and running static scanners...");
       const res = await api.assessZip(zipFile);
-      setIntakeSuccess(`Assessment completed for ${res.project_name}! Redirecting to results...`);
+      setIntakeSuccess(`Assessment completed for ${res.project_name}. Opening results...`);
       await loadWorkflows();
       if (onAssessmentComplete) {
         onAssessmentComplete(res);
@@ -112,6 +112,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
         onNavigate("analysis", res.workflow_id);
       }
     } catch (err: any) {
+      setIntakeSuccess(null);
       setIntakeError(err.message);
     } finally {
       setSubmitting(false);
@@ -130,7 +131,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
       setIntakeError(null);
       setIntakeSuccess("Parsing workflow DAG, checking topology, and evaluating release gates...");
       const res = await api.assessCicd(cicdContent.trim(), cicdFilename.trim() || "workflow.yml");
-      setIntakeSuccess(`Assessment completed! Redirecting to results...`);
+      setIntakeSuccess(`Assessment completed. Opening results...`);
       await loadWorkflows();
       if (onAssessmentComplete) {
         onAssessmentComplete(res);
@@ -138,6 +139,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
         onNavigate("analysis", res.workflow_id);
       }
     } catch (err: any) {
+      setIntakeSuccess(null);
       setIntakeError(err.message);
     } finally {
       setSubmitting(false);
@@ -156,7 +158,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
       setIntakeError(null);
       setIntakeSuccess("Extracting workflow stages and dependencies from diagram...");
       const res = await api.assessDiagram(diagramFile);
-      setIntakeSuccess(`Diagram analysis completed! Redirecting to results...`);
+      setIntakeSuccess(`Diagram analysis completed. Opening results...`);
       await loadWorkflows();
       if (onAssessmentComplete) {
         onAssessmentComplete(res);
@@ -164,6 +166,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
         onNavigate("analysis", res.workflow_id);
       }
     } catch (err: any) {
+      setIntakeSuccess(null);
       setIntakeError(err.message);
     } finally {
       setSubmitting(false);
@@ -186,6 +189,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
       await loadWorkflows();
       onNavigate("analysis", res.workflow_id);
     } catch (err: any) {
+      setIntakeSuccess(null);
       setIntakeError(err.message);
     } finally {
       setSubmitting(false);
@@ -484,6 +488,10 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({ onNavigate, onLoad
         {loading ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-secondary)" }}>
             Loading workflows...
+          </div>
+        ) : error ? (
+          <div style={{ padding: 40, textAlign: "center", color: "var(--critical)" }}>
+            Could not load workflows: {error}
           </div>
         ) : workflows.length === 0 ? (
           <div style={{ padding: 48, textAlign: "center" }}>

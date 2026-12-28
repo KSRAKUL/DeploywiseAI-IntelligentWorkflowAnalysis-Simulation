@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
-    Float,
     ForeignKey,
     Integer,
     String,
@@ -16,6 +16,8 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.core.timeutils import utcnow
 
 
 def _uuid() -> str:
@@ -36,9 +38,9 @@ class WorkflowModel(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     environment: Mapped[str] = mapped_column(String(50), nullable=False)
     change_type: Mapped[str] = mapped_column(String(50), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+        DateTime, default=utcnow, onupdate=utcnow
     )
 
     versions: Mapped[list[WorkflowVersionModel]] = relationship(
@@ -62,7 +64,7 @@ class WorkflowVersionModel(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)  # Full immutable JSON
     schema_version: Mapped[str] = mapped_column(String(20), default="1.0")
     is_draft: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     workflow: Mapped[WorkflowModel] = relationship("WorkflowModel", back_populates="versions")
     analyses: Mapped[list[AnalysisModel]] = relationship(
@@ -85,7 +87,7 @@ class PolicyModel(Base):
     weights: Mapped[dict] = mapped_column(JSON, nullable=False)
     thresholds: Mapped[dict] = mapped_column(JSON, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AnalysisModel(Base):
@@ -107,7 +109,7 @@ class AnalysisModel(Base):
     verdict: Mapped[str] = mapped_column(String(20), nullable=True)
     is_blocked: Mapped[bool] = mapped_column(Boolean, nullable=True)
     category_scores: Mapped[dict] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
     workflow: Mapped[WorkflowModel] = relationship("WorkflowModel", back_populates="analyses")
@@ -165,9 +167,21 @@ class AgentRunModel(Base):
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     rejection_count: Mapped[int] = mapped_column(Integer, default=0)
     output_hash: Mapped[str] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     analysis: Mapped[AnalysisModel] = relationship("AnalysisModel", back_populates="agent_runs")
+
+
+class AssessmentSnapshotModel(Base):
+    """Full project assessment response, kept so history and PDF exports match the original run."""
+
+    __tablename__ = "assessment_snapshots"
+
+    analysis_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("analyses.id", ondelete="CASCADE"), primary_key=True
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class WhatIfRunModel(Base):
@@ -183,7 +197,7 @@ class WhatIfRunModel(Base):
     score_delta: Mapped[int] = mapped_column(Integer, nullable=True)
     verdict_change: Mapped[bool] = mapped_column(Boolean, nullable=True)
     result_snapshot: Mapped[dict] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class DecisionModel(Base):
@@ -197,7 +211,7 @@ class DecisionModel(Base):
     choice: Mapped[str] = mapped_column(String(20), nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=True)
     actor: Mapped[str] = mapped_column(String(100), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditEventModel(Base):
@@ -206,7 +220,7 @@ class AuditEventModel(Base):
     __tablename__ = "audit_events"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     actor: Mapped[str] = mapped_column(String(100), nullable=False)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
